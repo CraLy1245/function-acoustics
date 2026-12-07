@@ -1,0 +1,6 @@
+{
+  "name": "函数声学",
+  "description": "交互式数学函数声学合成器与多轨编曲工作站，支持定义域与值域截取、数学特征参数锚定、实时示波渲染及 AI 辅助编曲。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
