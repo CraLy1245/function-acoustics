@@ -36,6 +36,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Headphones
 import com.example.model.AppMode
 import com.example.model.DomainScanMode
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.SonifyTrack
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSonifyColors
@@ -43,6 +44,7 @@ import com.example.ui.theme.LocalSonifyColors
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun TrackListPanel(
+    sectionName: String,
     tracks: List<SonifyTrack>,
     activeTrackIndex: Int,
     appMode: AppMode,
@@ -65,31 +67,31 @@ fun TrackListPanel(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "轨道列表 (${tracks.size})",
+                text = "$sectionName · 函数轨道 (${tracks.size}/$MAX_TRACKS_PER_SECTION)",
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface
             )
-            if (tracks.size < 6) {
+            if (tracks.size < MAX_TRACKS_PER_SECTION) {
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(ext.subtleSurface)
-                        .border(1.dp, ext.border, RoundedCornerShape(6.dp))
-                        .clickable(onClick = onAddTrack)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(ext.glassElevated)
+                        .border(1.dp, ext.border, RoundedCornerShape(12.dp))
+                        .tactileClickable(onClick = onAddTrack)
+                        .padding(horizontal = 12.dp, vertical = 7.dp)
                         .testTag("add_track_button"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.Add,
-                        contentDescription = "新增轨道",
+                        contentDescription = "新增函数",
                         tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(14.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                     Text(
-                        text = "新增轨道",
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                        text = "新增函数",
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
@@ -109,15 +111,15 @@ fun TrackListPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(MaterialTheme.colorScheme.surface)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(if (isSelected) ext.glassElevated else ext.glassSurface)
                     .border(
                         width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) trackColor else ext.border,
-                        shape = RoundedCornerShape(9.dp)
+                        color = if (isSelected) trackColor else ext.border.copy(alpha = 0.85f),
+                        shape = RoundedCornerShape(18.dp)
                     )
-                    .clickable { onSelectTrack(idx) }
-                    .padding(10.dp)
+                    .tactileClickable { onSelectTrack(idx) }
+                    .padding(12.dp)
                     .testTag("track_card_$idx"),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -247,14 +249,14 @@ private fun TrackTogglePill(
     val ext = LocalSonifyColors.current
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(if (active) activeColor.copy(alpha = 0.18f) else ext.subtleSurface)
-            .border(1.dp, if (active) activeColor else ext.border, RoundedCornerShape(5.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (active) activeColor.copy(alpha = 0.22f) else ext.subtleSurface)
+            .border(1.dp, if (active) activeColor else ext.border, RoundedCornerShape(10.dp))
+            .tactileClickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 7.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp)
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Icon(
             imageVector = icon,

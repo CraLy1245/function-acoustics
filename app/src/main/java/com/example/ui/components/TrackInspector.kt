@@ -93,14 +93,9 @@ fun TrackInspector(
     ) {
         if (appMode == AppMode.SIMPLE) {
             // CARD 1: 参数锚定
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            LuminousCard(
+                accentColor = accentColor,
+                verticalSpacing = 12.dp
             ) {
                 Text(
                     text = stringResource(R.string.card_anchor_title),
@@ -256,14 +251,9 @@ fun TrackInspector(
             }
 
             // CARD 2: 音色与音域
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            LuminousCard(
+                accentColor = accentColor,
+                verticalSpacing = 11.dp
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -323,11 +313,11 @@ fun TrackInspector(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ext.subtleSurface)
-                    .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-                    .clickable(onClick = onSwitchToPro)
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(ext.glassElevated)
+                    .border(1.dp, accentColor.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .tactileClickable(onClick = onSwitchToPro)
+                    .padding(horizontal = 14.dp, vertical = 14.dp)
                     .testTag("switch_to_pro_cta"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -365,14 +355,9 @@ fun TrackInspector(
             )
 
             // Timbre, Role, Octave (-2..+2), Scale, Volume, Pan
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            LuminousCard(
+                accentColor = accentColor,
+                verticalSpacing = 10.dp
             ) {
                 Text(
                     text = "音色、声部与音阶参数",
@@ -482,14 +467,9 @@ private fun ProAdvancedAnchorMatrixCard(
     val dr = track.domainRange.clamped()
     val anchor = track.mathAnchor
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    LuminousCard(
+        accentColor = accentColor,
+        verticalSpacing = 10.dp
     ) {
         Row(
             modifier = Modifier
@@ -677,8 +657,8 @@ private fun BidirectionalDepthSlider(
         range = -1f..1f,
         valueLabel = signStr,
         accentColor = accentColor,
+        centerDetent = true,
         onValueChange = {
-            // Snap gently to 0 near center
             onValueChange(if (abs(it) < 0.04f) 0f else it)
         }
     )
@@ -697,11 +677,11 @@ private fun ScanModeChip(
     val ext = LocalSonifyColors.current
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) accentColor.copy(alpha = 0.16f) else ext.subtleSurface)
-            .border(1.dp, if (selected) accentColor else ext.border, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 6.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (selected) accentColor.copy(alpha = 0.22f) else ext.subtleSurface.copy(alpha = 0.85f))
+            .border(1.dp, if (selected) accentColor else ext.border.copy(alpha = 0.85f), RoundedCornerShape(13.dp))
+            .tactileClickable(onClick = onClick)
+            .padding(vertical = 10.dp, horizontal = 8.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -710,13 +690,13 @@ private fun ScanModeChip(
             imageVector = icon,
             contentDescription = label,
             tint = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(15.dp)
         )
         Spacer(modifier = Modifier.width(5.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -735,25 +715,25 @@ private fun AnchorMultiButton(
     val ext = LocalSonifyColors.current
     Row(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (active) accentColor.copy(alpha = 0.16f) else ext.subtleSurface)
-            .border(1.dp, if (active) accentColor else ext.border, RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(if (active) accentColor.copy(alpha = 0.22f) else ext.subtleSurface.copy(alpha = 0.85f))
+            .border(1.dp, if (active) accentColor else ext.border.copy(alpha = 0.85f), RoundedCornerShape(13.dp))
+            .tactileClickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(14.dp)
+            modifier = Modifier.size(15.dp)
         )
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium
             ),
             color = if (active) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -774,11 +754,11 @@ private fun AnchorSwitchRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (active) accentColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.background)
-            .border(1.dp, if (active) accentColor else ext.border, RoundedCornerShape(7.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) accentColor.copy(alpha = 0.16f) else ext.subtleSurface.copy(alpha = 0.55f))
+            .border(1.dp, if (active) accentColor else ext.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            .tactileClickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -792,7 +772,7 @@ private fun AnchorSwitchRow(
                 imageVector = icon,
                 contentDescription = title,
                 tint = if (active) accentColor else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(17.dp)
             )
             Column {
                 Text(
@@ -810,6 +790,7 @@ private fun AnchorSwitchRow(
         Text(
             text = if (active) "开启" else "关闭",
             fontFamily = JetBrainsMonoFamily,
+            fontWeight = FontWeight.SemiBold,
             fontSize = 11.sp,
             color = if (active) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -829,11 +810,11 @@ private fun SlopeAnchorRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (active) accentColor.copy(alpha = 0.12f) else MaterialTheme.colorScheme.background)
-            .border(1.dp, if (active) accentColor else ext.border, RoundedCornerShape(7.dp))
-            .clickable(onClick = onToggle)
-            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .background(if (active) accentColor.copy(alpha = 0.16f) else ext.subtleSurface.copy(alpha = 0.55f))
+            .border(1.dp, if (active) accentColor else ext.border.copy(alpha = 0.8f), RoundedCornerShape(14.dp))
+            .tactileClickable(onClick = onToggle)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween

@@ -5,6 +5,7 @@ import com.example.model.DomainRangeWindow
 import com.example.model.DomainScanMode
 import com.example.model.FilterConfig
 import com.example.model.FilterType
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.MasterBusConfig
 import com.example.model.MathAnchorConfig
 import com.example.model.MusicalScale
@@ -46,7 +47,16 @@ object ProjectSerialization {
             sb.append("{\"id\":").append(quote(sec.id))
                 .append(",\"name\":").append(quote(sec.name))
                 .append(",\"startSec\":").append(sec.startSec)
-                .append(",\"endSec\":").append(sec.endSec).append("}")
+                .append(",\"endSec\":").append(sec.endSec)
+            if (sec.tracks.isNotEmpty()) {
+                sb.append(",\"tracks\":[")
+                sec.tracks.take(MAX_TRACKS_PER_SECTION).forEachIndexed { tIdx, t ->
+                    if (tIdx > 0) sb.append(",")
+                    appendTrack(sb, t)
+                }
+                sb.append("]")
+            }
+            sb.append("}")
         }
         sb.append("],\n")
 
@@ -158,78 +168,85 @@ object ProjectSerialization {
             MasterBusConfig()
         }
 
+        fun parseTrackList(rawList: List<Any?>?, fallbackPrefix: String): List<SonifyTrack> {
+            return rawList?.take(MAX_TRACKS_PER_SECTION)?.mapIndexedNotNull { idx, item ->
+                val m = item as? Map<String, Any?> ?: return@mapIndexedNotNull null
+                val adsrMap = m["adsr"] as? Map<String, Any?>
+                val filterMap = m["filter"] as? Map<String, Any?>
+                val drMap = m["domainRange"] as? Map<String, Any?>
+                val maMap = m["mathAnchor"] as? Map<String, Any?>
+
+                val gateList = (m["gatePattern"] as? List<Any?>)?.map { it == true }
+                    ?.takeIf { it.size == 16 } ?: List(16) { it % 2 == 0 }
+                val sculptList = (m["sculptOffsets"] as? List<Any?>)?.map { (it as? Number)?.toFloat() ?: 0f }
+                    ?.takeIf { it.size == 16 } ?: List(16) { 0f }
+
+                SonifyTrack(
+                    id = m.str("id", "${fallbackPrefix}_${idx + 1}"),
+                    name = m.str("name", "轨道 ${idx + 1}"),
+                    formula = m.str("formula", "sin(2 * pi * x)"),
+                    colorArgb = m.long("colorArgb", TrackPalette.colorForIndex(idx)),
+                    timbre = enumOrDefault(m.str("timbre", "PURE_SINE"), TimbreType.PURE_SINE),
+                    volume = m.float("volume", 0.8f).coerceIn(0f, 1f),
+                    pan = m.float("pan", 0f).coerceIn(-1f, 1f),
+                    octaveShift = m.int("octaveShift", 0).coerceIn(-2, 2),
+                    scale = enumOrDefault(m.str("scale", globalScale.name), globalScale),
+                    role = enumOrDefault(m.str("role", "MELODY"), TrackRole.MELODY),
+                    muted = m.bool("muted", false),
+                    solo = m.bool("solo", false),
+                    reverbSend = m.float("reverbSend", 0.2f).coerceIn(0f, 1f),
+                    gateEnabled = m.bool("gateEnabled", false),
+                    gatePattern = gateList,
+                    adsr = if (adsrMap != null) AdsrEnvelope(
+                        attackSec = adsrMap.float("attackSec", 0.02f).coerceIn(0.005f, 1.5f),
+                        decaySec = adsrMap.float("decaySec", 0.18f).coerceIn(0.01f, 2f),
+                        sustainLevel = adsrMap.float("sustainLevel", 0.72f).coerceIn(0f, 1f),
+                        releaseSec = adsrMap.float("releaseSec", 0.28f).coerceIn(0.01f, 3f)
+                    ) else AdsrEnvelope(),
+                    filter = if (filterMap != null) FilterConfig(
+                        type = enumOrDefault(filterMap.str("type", "BYPASS"), FilterType.BYPASS),
+                        cutoffHz = filterMap.float("cutoffHz", 2500f).coerceIn(80f, 18000f),
+                        resonance = filterMap.float("resonance", 0.25f).coerceIn(0f, 0.95f)
+                    ) else FilterConfig(),
+                    // Backward compatibility: v1/v2 projects lack domainRange & mathAnchor -> defaults
+                    domainRange = if (drMap != null) DomainRangeWindow(
+                        domainStart = drMap.float("domainStart", 0f),
+                        domainEnd = drMap.float("domainEnd", 1f),
+                        rangeMin = drMap.float("rangeMin", -1f),
+                        rangeMax = drMap.float("rangeMax", 1f),
+                        scanMode = enumOrDefault(drMap.str("scanMode", "FORWARD"), DomainScanMode.FORWARD),
+                        overflowMode = enumOrDefault(drMap.str("overflowMode", "CLAMP"), RangeOverflowMode.CLAMP)
+                    ).clamped() else DomainRangeWindow(),
+                    mathAnchor = if (maMap != null) MathAnchorConfig(
+                        yToPitch = maMap.float("yToPitch", 1.0f),
+                        yToVolume = maMap.float("yToVolume", 0f),
+                        yToBrightness = maMap.float("yToBrightness", 0f),
+                        yToPan = maMap.float("yToPan", 0f),
+                        yToReverb = maMap.float("yToReverb", 0f),
+                        slopeToBrightness = maMap.float("slopeToBrightness", 0f),
+                        xToPan = maMap.float("xToPan", 0f)
+                    ).clamped() else MathAnchorConfig(),
+                    sculptOffsets = sculptList
+                )
+            } ?: emptyList()
+        }
+
         val rawSections = root["sections"] as? List<Any?>
         val sections = rawSections?.mapIndexedNotNull { idx, item ->
             val m = item as? Map<String, Any?> ?: return@mapIndexedNotNull null
+            val secId = m.str("id", "sec_$idx")
+            val secTracks = parseTrackList(m["tracks"] as? List<Any?>, "${secId}_t")
             TimelineSection(
-                id = m.str("id", "sec_$idx"),
+                id = secId,
                 name = m.str("name", "段落 ${idx + 1}"),
-                startSec = m.float("startSec", 0f).coerceIn(0f, durationSec),
-                endSec = m.float("endSec", durationSec).coerceIn(0.5f, durationSec)
-            )
+                startSec = m.float("startSec", 0f),
+                endSec = m.float("endSec", durationSec),
+                tracks = secTracks
+            ).clamped(durationSec)
         }?.takeIf { it.isNotEmpty() } ?: SonifyProject.defaultSections(durationSec)
 
         val rawTracks = root["tracks"] as? List<Any?> ?: emptyList()
-        val tracks = rawTracks.mapIndexedNotNull { idx, item ->
-            val m = item as? Map<String, Any?> ?: return@mapIndexedNotNull null
-            val adsrMap = m["adsr"] as? Map<String, Any?>
-            val filterMap = m["filter"] as? Map<String, Any?>
-            val drMap = m["domainRange"] as? Map<String, Any?>
-            val maMap = m["mathAnchor"] as? Map<String, Any?>
-
-            val gateList = (m["gatePattern"] as? List<Any?>)?.map { it == true }
-                ?.takeIf { it.size == 16 } ?: List(16) { it % 2 == 0 }
-            val sculptList = (m["sculptOffsets"] as? List<Any?>)?.map { (it as? Number)?.toFloat() ?: 0f }
-                ?.takeIf { it.size == 16 } ?: List(16) { 0f }
-
-            SonifyTrack(
-                id = m.str("id", "track_${idx + 1}"),
-                name = m.str("name", "轨道 ${idx + 1}"),
-                formula = m.str("formula", "sin(2 * pi * x)"),
-                colorArgb = m.long("colorArgb", TrackPalette.colorForIndex(idx)),
-                timbre = enumOrDefault(m.str("timbre", "PURE_SINE"), TimbreType.PURE_SINE),
-                volume = m.float("volume", 0.8f).coerceIn(0f, 1f),
-                pan = m.float("pan", 0f).coerceIn(-1f, 1f),
-                octaveShift = m.int("octaveShift", 0).coerceIn(-2, 2),
-                scale = enumOrDefault(m.str("scale", globalScale.name), globalScale),
-                role = enumOrDefault(m.str("role", "MELODY"), TrackRole.MELODY),
-                muted = m.bool("muted", false),
-                solo = m.bool("solo", false),
-                reverbSend = m.float("reverbSend", 0.2f).coerceIn(0f, 1f),
-                gateEnabled = m.bool("gateEnabled", false),
-                gatePattern = gateList,
-                adsr = if (adsrMap != null) AdsrEnvelope(
-                    attackSec = adsrMap.float("attackSec", 0.02f).coerceIn(0.005f, 1.5f),
-                    decaySec = adsrMap.float("decaySec", 0.18f).coerceIn(0.01f, 2f),
-                    sustainLevel = adsrMap.float("sustainLevel", 0.72f).coerceIn(0f, 1f),
-                    releaseSec = adsrMap.float("releaseSec", 0.28f).coerceIn(0.01f, 3f)
-                ) else AdsrEnvelope(),
-                filter = if (filterMap != null) FilterConfig(
-                    type = enumOrDefault(filterMap.str("type", "BYPASS"), FilterType.BYPASS),
-                    cutoffHz = filterMap.float("cutoffHz", 2500f).coerceIn(80f, 18000f),
-                    resonance = filterMap.float("resonance", 0.25f).coerceIn(0f, 0.95f)
-                ) else FilterConfig(),
-                // Backward compatibility: v1/v2 projects lack domainRange & mathAnchor -> defaults
-                domainRange = if (drMap != null) DomainRangeWindow(
-                    domainStart = drMap.float("domainStart", 0f),
-                    domainEnd = drMap.float("domainEnd", 1f),
-                    rangeMin = drMap.float("rangeMin", -1f),
-                    rangeMax = drMap.float("rangeMax", 1f),
-                    scanMode = enumOrDefault(drMap.str("scanMode", "FORWARD"), DomainScanMode.FORWARD),
-                    overflowMode = enumOrDefault(drMap.str("overflowMode", "CLAMP"), RangeOverflowMode.CLAMP)
-                ).clamped() else DomainRangeWindow(),
-                mathAnchor = if (maMap != null) MathAnchorConfig(
-                    yToPitch = maMap.float("yToPitch", 1.0f),
-                    yToVolume = maMap.float("yToVolume", 0f),
-                    yToBrightness = maMap.float("yToBrightness", 0f),
-                    yToPan = maMap.float("yToPan", 0f),
-                    yToReverb = maMap.float("yToReverb", 0f),
-                    slopeToBrightness = maMap.float("slopeToBrightness", 0f),
-                    xToPan = maMap.float("xToPan", 0f)
-                ).clamped() else MathAnchorConfig(),
-                sculptOffsets = sculptList
-            )
-        }.ifEmpty {
+        val parsedRootTracks = parseTrackList(rawTracks, "track").ifEmpty {
             listOf(
                 SonifyTrack(
                     id = "track_1",
@@ -240,8 +257,9 @@ object ProjectSerialization {
             )
         }
 
-        val activeTrackIdx = root.int("activeTrackIndex", 0).coerceIn(0, tracks.lastIndex)
         val activeSecIdx = root.int("activeSectionIndex", 0).coerceIn(0, sections.lastIndex)
+        val effectiveTracks = sections[activeSecIdx].tracks.ifEmpty { parsedRootTracks }
+        val activeTrackIdx = root.int("activeTrackIndex", 0).coerceIn(0, effectiveTracks.lastIndex)
 
         SonifyProject(
             version = maxOf(version, 3),
@@ -250,7 +268,7 @@ object ProjectSerialization {
             durationSec = durationSec,
             globalScale = globalScale,
             loopSectionOnly = loopSectionOnly,
-            tracks = tracks,
+            tracks = effectiveTracks,
             sections = sections,
             masterBus = masterBus,
             activeTrackIndex = activeTrackIdx,

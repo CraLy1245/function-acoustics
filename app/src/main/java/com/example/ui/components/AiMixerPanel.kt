@@ -100,16 +100,12 @@ fun AiMixerPanel(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Collapsible Provider / API Key / Online Model Picker Card
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(
-                    width = 1.dp,
-                    color = if (aiConfig.isReady) ext.border else ext.signalAmber.copy(alpha = 0.55f),
-                    shape = RoundedCornerShape(10.dp)
-                )
+        LuminousCard(
+            accentColor = if (aiConfig.isReady) accentColor else ext.signalAmber,
+            highlighted = !aiConfig.isReady,
+            cornerRadius = 20.dp,
+            contentPadding = 0.dp,
+            verticalSpacing = 0.dp
         ) {
             // Summary Header Row
             Row(
@@ -595,14 +591,11 @@ fun AiMixerPanel(
         }
 
         // Quick Directives Card (4 formal zero-Emoji Chinese directives)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        LuminousCard(
+            accentColor = accentColor,
+            cornerRadius = 20.dp,
+            contentPadding = 14.dp,
+            verticalSpacing = 8.dp
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -612,7 +605,7 @@ fun AiMixerPanel(
                     imageVector = Icons.Outlined.AutoAwesome,
                     contentDescription = null,
                     tint = accentColor,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(16.dp)
                 )
                 Text(
                     text = "常用编曲指令",
@@ -625,16 +618,16 @@ fun AiMixerPanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(MaterialTheme.colorScheme.background)
-                        .border(1.dp, ext.border, RoundedCornerShape(7.dp))
-                        .clickable(enabled = !isLoading) {
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(ext.subtleSurface.copy(alpha = 0.7f))
+                        .border(1.dp, ext.border.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                        .tactileClickable(enabled = !isLoading) {
                             if (!aiConfig.isReady) {
                                 configExpanded = true
                             }
                             onSubmitPrompt(directive)
                         }
-                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                        .padding(horizontal = 12.dp, vertical = 12.dp)
                         .testTag("ai_quick_directive_$idx"),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
@@ -648,7 +641,7 @@ fun AiMixerPanel(
                         imageVector = Icons.Outlined.NorthEast,
                         contentDescription = directive,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
@@ -658,12 +651,12 @@ fun AiMixerPanel(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(9.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(9.dp))
-                .padding(horizontal = 10.dp, vertical = 8.dp),
+                .clip(RoundedCornerShape(18.dp))
+                .background(ext.glassElevated)
+                .border(1.dp, ext.border.copy(alpha = 0.9f), RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier.weight(1f),
@@ -737,14 +730,12 @@ fun AiMixerPanel(
 
         // Before / After Comparison Card
         if (pendingProposal != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .border(1.5.dp, accentColor, RoundedCornerShape(10.dp))
-                    .padding(12.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+            LuminousCard(
+                accentColor = accentColor,
+                highlighted = true,
+                cornerRadius = 20.dp,
+                contentPadding = 14.dp,
+                verticalSpacing = 10.dp
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),

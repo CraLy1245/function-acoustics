@@ -7,6 +7,7 @@ import android.util.Log
 import com.example.math.CompiledFormula
 import com.example.math.MathParser
 import com.example.model.FilterType
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.MasterBusConfig
 import com.example.model.SonifyProject
 import com.example.model.SonifyTrack
@@ -27,12 +28,14 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.tanh
 
 data class PlaybackTelemetry(
     val isPlaying: Boolean = false,
     val progress: Float = 0f,
     val currentTimeSec: Float = 0f,
+    val playingSectionIndex: Int = 0,
     val activeTrackUEff: Float = 0f,
     val activeTrackY: Float = 0f,
     val cursorRadiusFactor: Float = 1f,
@@ -133,8 +136,17 @@ class AudioEngine {
 
     fun updateProject(project: SonifyProject) {
         projectRef.set(project)
-        val compiled = project.tracks.associate { track ->
-            track.id to MathParser.compile(track.formula)
+        val compiled = buildMap<String, CompiledFormula> {
+            project.tracks.forEach { track ->
+                put(track.id, MathParser.compile(track.formula))
+            }
+            project.sections.forEach { sec ->
+                sec.tracks.forEach { track ->
+                    val cf = MathParser.compile(track.formula)
+                    put("${sec.id}::${track.id}", cf)
+                    putIfAbsent(track.id, cf)
+                }
+            }
         }
         compiledMap.set(compiled)
     }
@@ -281,11 +293,10 @@ class AudioEngine {
                 }
 
                 val compiled = compiledMap.get()
-                val activeTracks = selectAudibleTracks(proj.tracks)
 
                 val secRange = if (proj.loopSectionOnly && proj.sections.isNotEmpty()) {
                     val sec = proj.sections[proj.activeSectionIndex.coerceIn(0, proj.sections.lastIndex)]
-                    sec.startSec to sec.endSec.coerceAtLeast(sec.startSec + 1f)
+                    sec.startSec to sec.endSec.coerceAtLeast(sec.startSec + 0.5f)
                 } else {
                     0f to proj.durationSec.coerceAtLeast(4f)
                 }
@@ -301,22 +312,27 @@ class AudioEngine {
                     }
                 }
 
-                val u = if (proj.durationSec > 0f) (playheadSec / proj.durationSec).coerceIn(0f, 1f) else 0f
+                val resolved = resolveSoundingVoicesAt(proj, playheadSec)
                 val stepIndex = floor((playheadSec * (proj.bpm / 60f) * 4f)).toInt() and 15
+                val activeTrackId = proj.activeTrack.id
+                val activeSectionId = proj.activeSection.id
 
-                // Evaluate per-track control rate targets once per block
-                var telemetryUEff = u
+                // Evaluate per-voice control rate targets once per block (up to 10 functions per section)
+                var telemetryUEff = if (proj.durationSec > 0f) (playheadSec / proj.durationSec).coerceIn(0f, 1f) else 0f
                 var telemetryY = 0f
                 var telemetryRadius = 1f
                 var telemetryGlow = 0.5f
 
-                val trackTargets = activeTracks.map { track ->
-                    val formula = compiled[track.id] ?: MathParser.compile(track.formula)
-                    val (uEffPreview, _) = SonifyDspMath.mapEffectiveDomain(u, track.domainRange)
+                val trackTargets = resolved.voices.map { spec ->
+                    val track = spec.track
+                    val formula = compiled[spec.voiceKey]
+                        ?: compiled[track.id]
+                        ?: MathParser.compile(track.formula)
+                    val (uEffPreview, _) = SonifyDspMath.mapEffectiveDomain(spec.u, track.domainRange)
                     val yVal = formula.evaluateWithSculpt(uEffPreview.toDouble(), track.sculptOffsets)
                     val slopeVal = formula.evaluateSlope(uEffPreview.toDouble(), track.sculptOffsets)
                     val mod = SonifyDspMath.computeModulatedParams(
-                        u = u,
+                        u = spec.u,
                         y = yVal,
                         absSlope = slopeVal,
                         window = track.domainRange,
@@ -326,7 +342,7 @@ class AudioEngine {
                         basePan = track.pan,
                         baseReverbSend = track.reverbSend
                     )
-                    if (track.id == proj.activeTrack.id) {
+                    if (track.id == activeTrackId || spec.voiceKey == "$activeSectionId::$activeTrackId") {
                         telemetryUEff = mod.uEffective
                         telemetryY = yVal
                         telemetryRadius = 0.72f + mod.volumeMultiplier * 0.65f
@@ -335,8 +351,12 @@ class AudioEngine {
                     val freqHz = SonifyDspMath.pitchNormToFrequencyHz(mod.pitchNorm, track.octaveShift, track.scale)
                     val gateOpen = !track.gateEnabled || track.gatePattern.getOrElse(stepIndex) { true }
                     val targetAmp = if (playing && gateOpen) track.volume * mod.volumeMultiplier else 0f
-                    TrackBlockTarget(track, mod, freqHz, targetAmp)
+                    TrackBlockTarget(spec.voiceKey, track, mod, freqHz, targetAmp)
                 }
+
+                // Dynamic headroom scaling so up to 10 simultaneous functions per section stay clean
+                val polyGain = 0.42f / sqrt(trackTargets.size.coerceAtLeast(1).toFloat())
+                val activeKeys = trackTargets.mapTo(HashSet(trackTargets.size)) { it.voiceKey }
 
                 val master = proj.masterBus
                 val xyBrightnessMult = 0.45f + master.xyY * 1.4f
@@ -350,7 +370,7 @@ class AudioEngine {
 
                     if (playing) {
                         for (t in trackTargets) {
-                            val st = voiceStates.getOrPut(t.track.id) { VoiceDspState() }
+                            val st = voiceStates.getOrPut(t.voiceKey) { VoiceDspState() }
                             val freq = st.freqSmoother.next(t.freqHz)
                             val targetEnv = t.targetAmp
                             val envRate = if (targetEnv > st.envLevel) {
@@ -370,7 +390,7 @@ class AudioEngine {
                                 cutoff,
                                 t.track.filter.resonance
                             )
-                            val gain = st.volSmoother.next(st.envLevel) * 0.36f
+                            val gain = st.volSmoother.next(st.envLevel) * polyGain
                             val sample = filtered * gain
                             val pan = st.panSmoother.next(t.mod.effectivePan)
                             val angle = (pan + 1f) * 0.25f * PI.toFloat()
@@ -383,6 +403,13 @@ class AudioEngine {
                             val revSend = st.revSmoother.next(t.mod.effectiveReverbSend)
                             wetSendL += sL * revSend
                             wetSendR += sR * revSend
+                        }
+
+                        // Gently decay inactive section voices to prevent segment-boundary clicks
+                        for ((key, st) in voiceStates) {
+                            if (key !in activeKeys && st.envLevel > 0.0005f) {
+                                st.envLevel *= 0.992f
+                            }
                         }
                     }
 
@@ -436,6 +463,7 @@ class AudioEngine {
                     isPlaying = isPlayingFlag,
                     progress = if (proj.durationSec > 0f) (playheadSec / proj.durationSec).coerceIn(0f, 1f) else 0f,
                     currentTimeSec = playheadSec,
+                    playingSectionIndex = resolved.primarySectionIndex,
                     activeTrackUEff = telemetryUEff,
                     activeTrackY = telemetryY,
                     cursorRadiusFactor = telemetryRadius,
@@ -455,17 +483,26 @@ class AudioEngine {
     }
 
     /**
-     * Offline stereo PCM renderer for AudioExporter using the exact same V3.1 DSP pipeline.
+     * Offline stereo PCM renderer for AudioExporter supporting custom time segments and up to 10 voices per segment.
      */
     fun renderOfflinePcm(
         project: SonifyProject,
         onProgress: (Float) -> Unit = {}
     ): ShortArray {
-        val totalFrames = (project.durationSec.coerceIn(4f, 60f) * SAMPLE_RATE).toInt()
+        val safeDuration = project.durationSec.coerceIn(4f, 180f)
+        val totalFrames = (safeDuration * SAMPLE_RATE).toInt()
         val out = ShortArray(totalFrames * 2)
-        val compiled = project.tracks.associate { it.id to MathParser.compile(it.formula) }
-        val activeTracks = selectAudibleTracks(project.tracks)
-        val voiceStates = activeTracks.associate { it.id to VoiceDspState() }
+        val compiled = buildMap<String, CompiledFormula> {
+            project.tracks.forEach { put(it.id, MathParser.compile(it.formula)) }
+            project.sections.forEach { sec ->
+                sec.tracks.forEach { t ->
+                    val cf = MathParser.compile(t.formula)
+                    put("${sec.id}::${t.id}", cf)
+                    putIfAbsent(t.id, cf)
+                }
+            }
+        }
+        val voiceStates = mutableMapOf<String, VoiceDspState>()
         val masterState = MasterDspState()
         val master = project.masterBus
         val xyBrightnessMult = 0.45f + master.xyY * 1.4f
@@ -475,16 +512,17 @@ class AudioEngine {
         while (frame < totalFrames) {
             val blockEnd = min(totalFrames, frame + BLOCK_FRAMES)
             val timeSec = frame.toFloat() / SAMPLE_RATE
-            val u = (timeSec / project.durationSec).coerceIn(0f, 1f)
             val stepIndex = floor((timeSec * (project.bpm / 60f) * 4f)).toInt() and 15
+            val resolved = resolveSoundingVoicesAt(project.copy(loopSectionOnly = false), timeSec)
 
-            val targets = activeTracks.map { track ->
-                val formula = compiled[track.id]!!
-                val (uEff, _) = SonifyDspMath.mapEffectiveDomain(u, track.domainRange)
+            val targets = resolved.voices.map { spec ->
+                val track = spec.track
+                val formula = compiled[spec.voiceKey] ?: compiled[track.id] ?: MathParser.compile(track.formula)
+                val (uEff, _) = SonifyDspMath.mapEffectiveDomain(spec.u, track.domainRange)
                 val yVal = formula.evaluateWithSculpt(uEff.toDouble(), track.sculptOffsets)
                 val slopeVal = formula.evaluateSlope(uEff.toDouble(), track.sculptOffsets)
                 val mod = SonifyDspMath.computeModulatedParams(
-                    u = u,
+                    u = spec.u,
                     y = yVal,
                     absSlope = slopeVal,
                     window = track.domainRange,
@@ -497,8 +535,9 @@ class AudioEngine {
                 val freqHz = SonifyDspMath.pitchNormToFrequencyHz(mod.pitchNorm, track.octaveShift, track.scale)
                 val gateOpen = !track.gateEnabled || track.gatePattern.getOrElse(stepIndex) { true }
                 val targetAmp = if (gateOpen) track.volume * mod.volumeMultiplier else 0f
-                TrackBlockTarget(track, mod, freqHz, targetAmp)
+                TrackBlockTarget(spec.voiceKey, track, mod, freqHz, targetAmp)
             }
+            val polyGain = 0.42f / sqrt(targets.size.coerceAtLeast(1).toFloat())
 
             for (f in frame until blockEnd) {
                 var dryL = 0f
@@ -506,14 +545,14 @@ class AudioEngine {
                 var wetL = 0f
                 var wetR = 0f
                 for (t in targets) {
-                    val st = voiceStates[t.track.id]!!
+                    val st = voiceStates.getOrPut(t.voiceKey) { VoiceDspState() }
                     val freq = st.freqSmoother.next(t.freqHz)
                     st.envLevel += (t.targetAmp - st.envLevel) * 0.015f
                     val osc = synthesizeSample(st, t.track.timbre, freq)
                     val cutoff = (st.cutoffSmoother.next(t.mod.effectiveCutoffHz) * xyBrightnessMult)
                         .coerceIn(90f, 16500f)
                     val filt = applySvf(st, osc, t.mod.effectiveFilterType, cutoff, t.track.filter.resonance)
-                    val sample = filt * st.volSmoother.next(st.envLevel) * 0.36f
+                    val sample = filt * st.volSmoother.next(st.envLevel) * polyGain
                     val pan = st.panSmoother.next(t.mod.effectivePan)
                     val angle = (pan + 1f) * 0.25f * PI.toFloat()
                     val sL = sample * cos(angle)
@@ -539,12 +578,66 @@ class AudioEngine {
         return out
     }
 
+    private data class SoundingVoiceSpec(
+        val voiceKey: String,
+        val track: SonifyTrack,
+        val u: Float
+    )
+
+    private data class ResolvedSectionVoices(
+        val primarySectionIndex: Int,
+        val voices: List<SoundingVoiceSpec>
+    )
+
     private data class TrackBlockTarget(
+        val voiceKey: String,
         val track: SonifyTrack,
         val mod: ModulatedVoiceParams,
         val freqHz: Float,
         val targetAmp: Float
     )
+
+    private fun resolveSoundingVoicesAt(proj: SonifyProject, timeSec: Float): ResolvedSectionVoices {
+        if (!proj.hasPerSectionTracks) {
+            val u = if (proj.durationSec > 0f) (timeSec / proj.durationSec).coerceIn(0f, 1f) else 0f
+            val audible = selectAudibleTracks(proj.tracks).take(MAX_TRACKS_PER_SECTION)
+            val covering = proj.sectionsCoveringTime(timeSec).firstOrNull()
+            val secIdx = if (covering != null) proj.sections.indexOfFirst { it.id == covering.id }.coerceAtLeast(0) else proj.activeSectionIndex
+            return ResolvedSectionVoices(
+                primarySectionIndex = secIdx.coerceIn(0, (proj.sections.size - 1).coerceAtLeast(0)),
+                voices = audible.map { SoundingVoiceSpec(it.id, it, u) }
+            )
+        }
+
+        val matchingSections = if (proj.loopSectionOnly && proj.sections.isNotEmpty()) {
+            listOf(proj.sections[proj.activeSectionIndex.coerceIn(0, proj.sections.lastIndex)])
+        } else {
+            proj.sectionsCoveringTime(timeSec)
+        }
+
+        if (matchingSections.isEmpty()) {
+            return ResolvedSectionVoices(
+                primarySectionIndex = proj.activeSectionIndex.coerceIn(0, (proj.sections.size - 1).coerceAtLeast(0)),
+                voices = emptyList()
+            )
+        }
+
+        val primaryIdx = proj.sections.indexOfFirst { it.id == matchingSections.first().id }
+            .coerceIn(0, (proj.sections.size - 1).coerceAtLeast(0))
+
+        val voices = buildList {
+            for (sec in matchingSections) {
+                val span = (sec.endSec - sec.startSec).coerceAtLeast(0.1f)
+                val uLocal = ((timeSec - sec.startSec) / span).coerceIn(0f, 1f)
+                val audible = selectAudibleTracks(sec.tracks.ifEmpty { proj.tracks })
+                    .take(MAX_TRACKS_PER_SECTION)
+                for (track in audible) {
+                    add(SoundingVoiceSpec("${sec.id}::${track.id}", track, uLocal))
+                }
+            }
+        }
+        return ResolvedSectionVoices(primarySectionIndex = primaryIdx, voices = voices)
+    }
 
     private fun selectAudibleTracks(tracks: List<SonifyTrack>): List<SonifyTrack> {
         val anySolo = tracks.any { it.solo }

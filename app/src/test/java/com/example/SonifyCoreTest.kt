@@ -4,16 +4,23 @@ import com.example.ai.AiArrangementProposal
 import com.example.ai.AiProtocol
 import com.example.ai.AiProviderPresets
 import com.example.ai.OpenAiMixerClient
+import com.example.audio.AudioEngine
 import com.example.audio.SonifyDspMath
 import com.example.data.ProjectSerialization
 import com.example.math.MathParser
 import com.example.model.DomainRangeWindow
 import com.example.model.DomainScanMode
 import com.example.model.FilterType
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.MathAnchorConfig
 import com.example.model.MusicalScale
 import com.example.model.RangeOverflowMode
 import com.example.model.SonifyPresets
+import com.example.model.SonifyProject
+import com.example.model.SonifyTrack
+import com.example.model.TimbreType
+import com.example.model.TimelineSection
+import com.example.model.TrackPalette
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -281,5 +288,61 @@ class SonifyCoreTest {
         assertEquals(DomainScanMode.PING_PONG, t.domainRange.scanMode)
         assertEquals(RangeOverflowMode.FOLD, t.domainRange.overflowMode)
         assertEquals(0.65f, t.mathAnchor.slopeToBrightness, 1e-4f)
+    }
+
+    @Test
+    fun customSectionsSupportUpToTenFunctionsEachAndRoundTripJson() {
+        assertEquals(10, MAX_TRACKS_PER_SECTION)
+        assertTrue(TrackPalette.colors.size >= 10)
+
+        val tenTracks = (0 until 10).map { idx ->
+            SonifyTrack(
+                id = "s1_t$idx",
+                name = "函数 ${idx + 1}",
+                formula = "0.7 * sin(${idx + 1} * pi * x)",
+                colorArgb = TrackPalette.colorForIndex(idx),
+                timbre = TimbreType.entries[idx % TimbreType.entries.size]
+            )
+        }
+        val twoTracks = (0 until 2).map { idx ->
+            SonifyTrack(
+                id = "s2_t$idx",
+                name = "尾声函数 ${idx + 1}",
+                formula = "0.5 * cos(${idx + 2} * pi * x)",
+                colorArgb = TrackPalette.colorForIndex(idx)
+            )
+        }
+        val sec1 = TimelineSection("custom_1", "密集前奏", 0f, 2.5f, tenTracks)
+        val sec2 = TimelineSection("custom_2", "自定义尾声", 2.5f, 4.0f, twoTracks)
+        val proj = SonifyProject(
+            name = "十函数多时段测试",
+            durationSec = 4.0f,
+            tracks = tenTracks,
+            sections = listOf(sec1, sec2),
+            activeSectionIndex = 0
+        )
+
+        assertEquals(listOf("custom_1"), proj.sectionsCoveringTime(1.2f).map { it.id })
+        assertEquals(listOf("custom_2"), proj.sectionsCoveringTime(3.2f).map { it.id })
+        assertEquals(10, proj.tracksForSection(0).size)
+        assertEquals(2, proj.tracksForSection(1).size)
+
+        // Clamping caps excessive tracks at 10
+        val clamped = sec1.copy(tracks = tenTracks + twoTracks).clamped(4.0f)
+        assertEquals(10, clamped.tracks.size)
+
+        // JSON serialization preserves custom segment boundaries & all 10 tracks
+        val json = ProjectSerialization.toJson(proj)
+        val decoded = ProjectSerialization.fromJson(json).getOrThrow()
+        assertEquals(2, decoded.sections.size)
+        assertEquals("密集前奏", decoded.sections[0].name)
+        assertEquals(2.5f, decoded.sections[0].endSec, 1e-3f)
+        assertEquals(10, decoded.sections[0].tracks.size)
+        assertEquals(2, decoded.sections[1].tracks.size)
+
+        // Offline renderer handles 10 simultaneous voices across custom sections cleanly
+        val pcm = AudioEngine().renderOfflinePcm(decoded)
+        assertEquals(4 * AudioEngine.SAMPLE_RATE * 2, pcm.size)
+        assertTrue("Rendered PCM should contain audible energy", pcm.any { it != 0.toShort() })
     }
 }

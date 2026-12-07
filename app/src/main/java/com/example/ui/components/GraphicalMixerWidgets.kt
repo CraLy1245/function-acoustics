@@ -4,13 +4,11 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,19 +17,21 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,43 +56,15 @@ fun <T> HardwareSegmentedControl(
     modifier: Modifier = Modifier,
     tagPrefix: String = "seg"
 ) {
-    val ext = LocalSonifyColors.current
-    Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(7.dp))
-            .background(ext.subtleSurface)
-            .border(1.dp, ext.border, RoundedCornerShape(7.dp))
-            .padding(2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        items.forEachIndexed { idx, item ->
-            val isSel = item == selected
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(if (isSel) MaterialTheme.colorScheme.surface else Color.Transparent)
-                    .border(
-                        width = if (isSel) 1.dp else 0.dp,
-                        color = if (isSel) accentColor.copy(alpha = 0.7f) else Color.Transparent,
-                        shape = RoundedCornerShape(5.dp)
-                    )
-                    .clickable { onSelect(item) }
-                    .padding(vertical = 7.dp, horizontal = 6.dp)
-                    .testTag("${tagPrefix}_$idx"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = labelOf(item),
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal
-                    ),
-                    color = if (isSel) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1
-                )
-            }
-        }
-    }
+    ExpressiveSegmentedControl(
+        items = items,
+        selected = selected,
+        labelOf = labelOf,
+        onSelect = onSelect,
+        accentColor = accentColor,
+        modifier = modifier,
+        tagPrefix = tagPrefix
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -105,33 +77,48 @@ fun TimbreCardCarousel(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalSonifyColors.current
+    val haptic = LocalHapticFeedback.current
     LazyRow(
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(TimbreType.entries) { timbre ->
             val isSelected = timbre == selectedTimbre
+            val cardShape = RoundedCornerShape(16.dp)
             Column(
                 modifier = Modifier
-                    .width(86.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .width(94.dp)
+                    .clip(cardShape)
                     .background(
-                        if (isSelected) accentColor.copy(alpha = 0.14f)
-                        else MaterialTheme.colorScheme.background
+                        if (isSelected) {
+                            Brush.verticalGradient(
+                                listOf(accentColor.copy(alpha = 0.26f), ext.signalCobalt.copy(alpha = 0.14f))
+                            )
+                        } else {
+                            Brush.verticalGradient(
+                                listOf(ext.subtleSurface.copy(alpha = 0.9f), ext.subtleSurface.copy(alpha = 0.6f))
+                            )
+                        }
                     )
                     .border(
                         width = if (isSelected) 1.5.dp else 1.dp,
-                        color = if (isSelected) accentColor else ext.border,
-                        shape = RoundedCornerShape(8.dp)
+                        color = if (isSelected) accentColor else ext.border.copy(alpha = 0.85f),
+                        shape = cardShape
                     )
                     .combinedClickable(
-                        onClick = { onSelect(timbre) },
-                        onLongClick = { onAudition(timbre) }
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(timbre)
+                        },
+                        onLongClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAudition(timbre)
+                        }
                     )
-                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
                     .testTag("timbre_card_${timbre.name.lowercase()}"),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -141,7 +128,8 @@ fun TimbreCardCarousel(
                     Text(
                         text = timbre.shortCode,
                         fontFamily = JetBrainsMonoFamily,
-                        fontSize = 9.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 10.sp,
                         color = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -150,11 +138,14 @@ fun TimbreCardCarousel(
                     tint = if (isSelected) accentColor else MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(26.dp)
+                        .height(28.dp)
                 )
                 Text(
                     text = timbre.displayName,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 11.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                    ),
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1
                 )
@@ -170,15 +161,10 @@ fun AdsrEnvelopeCard(
     onChange: (AdsrEnvelope) -> Unit
 ) {
     val ext = LocalSonifyColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    val strokePath = remember { Path() }
+    val fillPath = remember { Path() }
+
+    LuminousCard(accentColor = accentColor) {
         Text(
             text = "ADSR 包络形态",
             style = MaterialTheme.typography.titleSmall,
@@ -187,13 +173,14 @@ fun AdsrEnvelopeCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ext.scopeBg)
+                .height(78.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.verticalGradient(listOf(ext.scopeBg, ext.scopeBgBottom)))
+                .border(1.dp, ext.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
         ) {
             val w = size.width
             val h = size.height
-            val pad = 8.dp.toPx()
+            val pad = 10.dp.toPx()
             val innerW = w - 2 * pad
             val innerH = h - 2 * pad
             val aX = pad + (adsr.attackSec / 1.5f).coerceIn(0.04f, 0.28f) * innerW
@@ -202,17 +189,27 @@ fun AdsrEnvelopeCard(
             val rX = (sX + (adsr.releaseSec / 3f).coerceIn(0.06f, 0.25f) * innerW).coerceAtMost(w - pad)
             val sustainY = pad + (1f - adsr.sustainLevel.coerceIn(0f, 1f)) * innerH
 
-            val path = Path().apply {
-                moveTo(pad, h - pad)
-                lineTo(aX, pad)
-                lineTo(dX, sustainY)
-                lineTo(sX, sustainY)
-                lineTo(rX, h - pad)
-            }
-            drawPath(path, color = accentColor, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawCircle(accentColor, 3.dp.toPx(), Offset(aX, pad))
-            drawCircle(accentColor, 3.dp.toPx(), Offset(dX, sustainY))
-            drawCircle(accentColor, 3.dp.toPx(), Offset(sX, sustainY))
+            strokePath.rewind()
+            strokePath.moveTo(pad, h - pad)
+            strokePath.lineTo(aX, pad)
+            strokePath.lineTo(dX, sustainY)
+            strokePath.lineTo(sX, sustainY)
+            strokePath.lineTo(rX, h - pad)
+
+            fillPath.rewind()
+            fillPath.addPath(strokePath)
+            fillPath.lineTo(pad, h - pad)
+            fillPath.close()
+
+            drawPath(
+                fillPath,
+                brush = Brush.verticalGradient(listOf(accentColor.copy(alpha = 0.28f), Color.Transparent))
+            )
+            drawPath(strokePath, color = accentColor.copy(alpha = 0.35f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(strokePath, color = accentColor, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawCircle(Color.White, 3.5.dp.toPx(), Offset(aX, pad))
+            drawCircle(Color.White, 3.5.dp.toPx(), Offset(dX, sustainY))
+            drawCircle(Color.White, 3.5.dp.toPx(), Offset(sX, sustainY))
         }
 
         CompactParamSlider("起音 A", adsr.attackSec, 0.005f..1.5f, "${String.format(Locale.US, "%.2f", adsr.attackSec)}s", accentColor) {
@@ -237,15 +234,10 @@ fun FilterResponseCard(
     onChange: (FilterConfig) -> Unit
 ) {
     val ext = LocalSonifyColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    val curvePath = remember { Path() }
+    val fillPath = remember { Path() }
+
+    LuminousCard(accentColor = accentColor) {
         Text(
             text = "滤波器频响曲线",
             style = MaterialTheme.typography.titleSmall,
@@ -262,20 +254,21 @@ fun FilterResponseCard(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(ext.scopeBg)
+                .height(78.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(Brush.verticalGradient(listOf(ext.scopeBg, ext.scopeBgBottom)))
+                .border(1.dp, ext.border.copy(alpha = 0.7f), RoundedCornerShape(14.dp))
         ) {
             val w = size.width
             val h = size.height
-            val pad = 8.dp.toPx()
+            val pad = 10.dp.toPx()
             val innerW = w - 2 * pad
             val innerH = h - 2 * pad
             val logMin = ln(80f)
             val logMax = ln(18000f)
             val cutPos = ((ln(filter.cutoffHz.coerceIn(80f, 18000f)) - logMin) / (logMax - logMin)).coerceIn(0f, 1f)
 
-            val path = Path()
+            curvePath.rewind()
             val steps = 64
             for (i in 0..steps) {
                 val t = i.toFloat() / steps
@@ -289,9 +282,21 @@ fun FilterResponseCard(
                 }.coerceIn(0.05f, 0.96f)
                 val px = pad + t * innerW
                 val py = pad + (1f - mag) * innerH
-                if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
+                if (i == 0) curvePath.moveTo(px, py) else curvePath.lineTo(px, py)
             }
-            drawPath(path, accentColor, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round))
+
+            fillPath.rewind()
+            fillPath.addPath(curvePath)
+            fillPath.lineTo(w - pad, h - pad)
+            fillPath.lineTo(pad, h - pad)
+            fillPath.close()
+
+            drawPath(
+                fillPath,
+                brush = Brush.verticalGradient(listOf(accentColor.copy(alpha = 0.26f), Color.Transparent))
+            )
+            drawPath(curvePath, accentColor.copy(alpha = 0.35f), style = Stroke(6.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(curvePath, accentColor, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
         }
 
         val logMin = ln(80f)
@@ -326,15 +331,7 @@ fun StepGateCard(
     onToggleStep: (Int) -> Unit
 ) {
     val ext = LocalSonifyColors.current
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
+    LuminousCard(accentColor = accentColor) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -347,49 +344,50 @@ fun StepGateCard(
             )
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(if (enabled) accentColor.copy(alpha = 0.16f) else ext.subtleSurface)
-                    .border(1.dp, if (enabled) accentColor else ext.border, RoundedCornerShape(5.dp))
-                    .clickable { onToggleEnabled(!enabled) }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (enabled) accentColor.copy(alpha = 0.22f) else ext.subtleSurface)
+                    .border(1.dp, if (enabled) accentColor else ext.border, RoundedCornerShape(10.dp))
+                    .tactileClickable { onToggleEnabled(!enabled) }
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
             ) {
                 Text(
                     text = if (enabled) "已启用" else "直通",
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = if (enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0 until 8, 8 until 16).forEach { range ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     range.forEach { step ->
                         val active = pattern.getOrElse(step) { true }
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(30.dp)
-                                .clip(RoundedCornerShape(5.dp))
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(9.dp))
                                 .background(
-                                    if (active && enabled) accentColor.copy(alpha = 0.25f)
+                                    if (active && enabled) accentColor.copy(alpha = 0.28f)
                                     else if (active) ext.subtleSurface
-                                    else MaterialTheme.colorScheme.background
+                                    else MaterialTheme.colorScheme.background.copy(alpha = 0.7f)
                                 )
                                 .border(
                                     1.dp,
                                     if (active && enabled) accentColor else ext.border,
-                                    RoundedCornerShape(5.dp)
+                                    RoundedCornerShape(9.dp)
                                 )
-                                .clickable { onToggleStep(step) },
+                                .tactileClickable { onToggleStep(step) },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 text = "${step + 1}",
                                 fontFamily = JetBrainsMonoFamily,
+                                fontWeight = if (active && enabled) FontWeight.Bold else FontWeight.Normal,
                                 fontSize = 10.sp,
                                 color = if (active && enabled) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -409,39 +407,17 @@ fun CompactParamSlider(
     valueLabel: String,
     accentColor: Color,
     modifier: Modifier = Modifier,
+    centerDetent: Boolean = false,
     onValueChange: (Float) -> Unit
 ) {
-    val ext = LocalSonifyColors.current
-    Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Text(
-                text = valueLabel,
-                fontFamily = JetBrainsMonoFamily,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-        }
-        Slider(
-            value = value.coerceIn(range.start, range.endInclusive),
-            onValueChange = onValueChange,
-            valueRange = range,
-            colors = SliderDefaults.colors(
-                thumbColor = accentColor,
-                activeTrackColor = accentColor,
-                inactiveTrackColor = ext.border
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(28.dp)
-        )
-    }
+    LuminousParamSlider(
+        label = label,
+        value = value,
+        range = range,
+        valueLabel = valueLabel,
+        accentColor = accentColor,
+        modifier = modifier,
+        centerDetent = centerDetent,
+        onValueChange = onValueChange
+    )
 }

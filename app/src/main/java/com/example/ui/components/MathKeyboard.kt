@@ -22,8 +22,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -89,44 +87,42 @@ fun MathFormulaWorkbench(
 
     val activeSpan = selectedNumIdx?.let { idx -> numericSpans.getOrNull(idx) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+    LuminousCard(
+        modifier = modifier,
+        accentColor = accentColor,
+        cornerRadius = 20.dp,
+        contentPadding = 12.dp,
+        verticalSpacing = 10.dp
     ) {
         // Basic Function Building Blocks (always prominent in SIMPLE, compact accessible in both)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FunctionBlocks.basicBlocks.forEach { block ->
                 val isCurrent = formula.trim() == block.formula
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .background(
-                            if (isCurrent) accentColor.copy(alpha = 0.15f)
-                            else ext.subtleSurface
+                            if (isCurrent) accentColor.copy(alpha = 0.22f)
+                            else ext.subtleSurface.copy(alpha = 0.85f)
                         )
                         .border(
                             1.dp,
-                            if (isCurrent) accentColor else ext.border,
-                            RoundedCornerShape(6.dp)
+                            if (isCurrent) accentColor else ext.border.copy(alpha = 0.85f),
+                            RoundedCornerShape(12.dp)
                         )
-                        .clickable {
+                        .tactileClickable {
                             selectedNumIdx = null
                             onFormulaChange(block.formula)
                         }
-                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                        .padding(horizontal = 11.dp, vertical = 8.dp)
                         .testTag("function_block_${block.id}"),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     FunctionBlockGlyph(
                         blockId = block.id,
@@ -146,14 +142,14 @@ fun MathFormulaWorkbench(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .background(MaterialTheme.colorScheme.background)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (ext.isDark) Color(0xCC0A101E) else Color(0xE6EEF4FF))
                 .border(
                     1.dp,
-                    if (compiled.isValid) ext.border else ext.signalCoral,
-                    RoundedCornerShape(8.dp)
+                    if (compiled.isValid) ext.border.copy(alpha = 0.9f) else ext.signalCoral,
+                    RoundedCornerShape(14.dp)
                 )
-                .padding(horizontal = 10.dp, vertical = 8.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -206,20 +202,20 @@ fun MathFormulaWorkbench(
                                         val isSelected = selectedNumIdx == thisIdx
                                         Box(
                                             modifier = Modifier
-                                                .clip(RoundedCornerShape(5.dp))
+                                                .clip(RoundedCornerShape(9.dp))
                                                 .background(
                                                     if (isSelected) accentColor
-                                                    else ext.syntaxNumber.copy(alpha = 0.14f)
+                                                    else ext.syntaxNumber.copy(alpha = 0.18f)
                                                 )
                                                 .border(
                                                     1.dp,
-                                                    if (isSelected) accentColor else ext.syntaxNumber.copy(alpha = 0.55f),
-                                                    RoundedCornerShape(5.dp)
+                                                    if (isSelected) accentColor else ext.syntaxNumber.copy(alpha = 0.6f),
+                                                    RoundedCornerShape(9.dp)
                                                 )
-                                                .clickable {
+                                                .tactileClickable {
                                                     selectedNumIdx = if (isSelected) null else thisIdx
                                                 }
-                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                                .padding(horizontal = 8.dp, vertical = 4.dp)
                                                 .testTag("formula_number_capsule_$thisIdx")
                                         ) {
                                             Text(
@@ -227,7 +223,7 @@ fun MathFormulaWorkbench(
                                                 fontFamily = JetBrainsMonoFamily,
                                                 fontWeight = FontWeight.SemiBold,
                                                 fontSize = 13.sp,
-                                                color = if (isSelected) Color(0xFF061613) else ext.syntaxNumber
+                                                color = if (isSelected) Color(0xFF041A18) else ext.syntaxNumber
                                             )
                                         }
                                     }
@@ -361,22 +357,15 @@ fun MathFormulaWorkbench(
                         }
                     }
 
-                    Slider(
+                    FluidSynthSlider(
                         value = span.value.toFloat().coerceIn(minVal, maxVal),
                         onValueChange = { newVal ->
                             val updated = MathParser.replaceNumericSpan(formula, span, newVal.toDouble())
                             onFormulaChange(updated)
                         },
                         valueRange = minVal..maxVal,
-                        colors = SliderDefaults.colors(
-                            thumbColor = accentColor,
-                            activeTrackColor = accentColor,
-                            inactiveTrackColor = ext.border
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(32.dp)
-                            .testTag("formula_number_slider")
+                        accentColor = accentColor,
+                        testTagName = "formula_number_slider"
                     )
                 }
             }

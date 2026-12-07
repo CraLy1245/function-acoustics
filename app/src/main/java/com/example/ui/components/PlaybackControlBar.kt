@@ -1,12 +1,14 @@
 package com.example.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,10 +17,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,32 +36,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Pause
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Repeat
-import androidx.compose.material.icons.outlined.Speed
-import androidx.compose.material.icons.outlined.Stop
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.audio.PlaybackTelemetry
 import com.example.model.AppMode
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSonifyColors
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
-/**
- * Dual-mode transport control bar:
- * SIMPLE: Play/Pause, Tempo (click to expand slider, no Tap BPM), Export (hides Stop & Loop).
- * PRO: Play/Pause, Stop, Tap BPM (测速), Loop Section (循环), Export.
- */
 @Composable
 fun PlaybackControlBar(
     appMode: AppMode,
-    isPlaying: Boolean,
+    telemetryFlow: StateFlow<PlaybackTelemetry>,
     bpm: Int,
     loopSectionOnly: Boolean,
     accentColor: Color,
@@ -66,17 +67,20 @@ fun PlaybackControlBar(
     modifier: Modifier = Modifier
 ) {
     val ext = LocalSonifyColors.current
+    val isPlayingFlow = remember(telemetryFlow) {
+        telemetryFlow.map { it.isPlaying }.distinctUntilChanged()
+    }
+    val isPlaying by isPlayingFlow.collectAsStateWithLifecycle(initialValue = telemetryFlow.value.isPlaying)
+
     var showBpmSlider by remember { mutableStateOf(false) }
     var lastTapMs by remember { mutableLongStateOf(0L) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surface)
-            .border(1.dp, ext.border, RoundedCornerShape(10.dp))
-            .padding(horizontal = 8.dp, vertical = 7.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+    LuminousCard(
+        modifier = modifier,
+        accentColor = accentColor,
+        cornerRadius = 20.dp,
+        contentPadding = 10.dp,
+        verticalSpacing = 8.dp
     ) {
         if (appMode == AppMode.SIMPLE) {
             Row(
@@ -84,21 +88,21 @@ fun PlaybackControlBar(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // 1. 播放 / 暂停
                 TransportActionButton(
                     label = if (isPlaying) "暂停" else "播放",
-                    icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    primaryGlow = isPlaying,
                     highlighted = isPlaying,
                     accentColor = accentColor,
                     tag = "transport_play_pause",
-                    modifier = Modifier.weight(1.25f),
+                    modifier = Modifier.weight(1.28f),
                     onClick = onTogglePlay
                 )
 
-                // 2. 速度 (popover BPM slider)
                 TransportActionButton(
                     label = "速度 $bpm",
                     icon = Icons.Outlined.Speed,
+                    primaryGlow = false,
                     highlighted = showBpmSlider,
                     accentColor = accentColor,
                     tag = "transport_tempo",
@@ -106,10 +110,10 @@ fun PlaybackControlBar(
                     onClick = { showBpmSlider = !showBpmSlider }
                 )
 
-                // 3. 导出
                 TransportActionButton(
                     label = "导出",
                     icon = Icons.Outlined.Download,
+                    primaryGlow = false,
                     highlighted = false,
                     accentColor = accentColor,
                     tag = "transport_export",
@@ -120,16 +124,17 @@ fun PlaybackControlBar(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 TransportActionButton(
                     label = if (isPlaying) "暂停" else "播放",
-                    icon = if (isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                    icon = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    primaryGlow = isPlaying,
                     highlighted = isPlaying,
                     accentColor = accentColor,
                     tag = "transport_play_pause",
-                    modifier = Modifier.weight(1.15f),
+                    modifier = Modifier.weight(1.18f),
                     onClick = onTogglePlay
                 )
                 TransportCompactIconBtn(
@@ -143,6 +148,7 @@ fun PlaybackControlBar(
                 TransportActionButton(
                     label = "测速 $bpm",
                     icon = Icons.Outlined.Speed,
+                    primaryGlow = false,
                     highlighted = showBpmSlider,
                     accentColor = accentColor,
                     tag = "transport_tap_bpm",
@@ -178,39 +184,38 @@ fun PlaybackControlBar(
             }
         }
 
-        AnimatedVisibility(visible = showBpmSlider) {
+        AnimatedVisibility(
+            visible = showBpmSlider,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(ext.subtleSurface)
-                    .border(1.dp, ext.border, RoundedCornerShape(7.dp))
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(ext.subtleSurface.copy(alpha = 0.85f))
+                    .border(1.dp, ext.border.copy(alpha = 0.85f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
                     text = "速度",
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Slider(
+                FluidSynthSlider(
                     value = bpm.toFloat(),
                     onValueChange = { onBpmChange(it.toInt()) },
                     valueRange = 50f..200f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = accentColor,
-                        activeTrackColor = accentColor,
-                        inactiveTrackColor = ext.border
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(26.dp)
-                        .testTag("bpm_slider")
+                    accentColor = accentColor,
+                    testTagName = "bpm_slider",
+                    modifier = Modifier.weight(1f)
                 )
                 Text(
                     text = "$bpm BPM",
                     fontFamily = JetBrainsMonoFamily,
+                    fontWeight = FontWeight.SemiBold,
                     fontSize = 11.sp,
                     color = accentColor
                 )
@@ -223,6 +228,7 @@ fun PlaybackControlBar(
 private fun TransportActionButton(
     label: String,
     icon: ImageVector,
+    primaryGlow: Boolean,
     highlighted: Boolean,
     accentColor: Color,
     tag: String,
@@ -230,14 +236,24 @@ private fun TransportActionButton(
     onClick: () -> Unit
 ) {
     val ext = LocalSonifyColors.current
+    val shape = RoundedCornerShape(14.dp)
+    val bgBrush = when {
+        primaryGlow -> Brush.horizontalGradient(listOf(accentColor, ext.accentGlow))
+        highlighted -> Brush.horizontalGradient(listOf(accentColor.copy(alpha = 0.25f), ext.signalCobalt.copy(alpha = 0.22f)))
+        else -> Brush.verticalGradient(listOf(ext.subtleSurface, ext.subtleSurface.copy(alpha = 0.78f)))
+    }
     Row(
         modifier = modifier
-            .height(42.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (highlighted) accentColor else ext.subtleSurface)
-            .border(1.dp, if (highlighted) accentColor else ext.border, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp)
+            .height(46.dp)
+            .clip(shape)
+            .background(bgBrush)
+            .border(
+                width = 1.dp,
+                color = if (primaryGlow || highlighted) accentColor.copy(alpha = 0.85f) else ext.border.copy(alpha = 0.85f),
+                shape = shape
+            )
+            .tactileClickable(onClick = onClick)
+            .padding(horizontal = 10.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -245,14 +261,14 @@ private fun TransportActionButton(
         Icon(
             imageVector = icon,
             contentDescription = label,
-            tint = if (highlighted) Color(0xFF061613) else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(15.dp)
+            tint = if (primaryGlow) Color(0xFF041A18) else if (highlighted) accentColor else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(18.dp)
         )
         Spacer(modifier = Modifier.width(6.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (highlighted) Color(0xFF061613) else MaterialTheme.colorScheme.onSurface,
+            color = if (primaryGlow) Color(0xFF041A18) else MaterialTheme.colorScheme.onSurface,
             maxLines = 1
         )
     }
@@ -268,13 +284,14 @@ private fun TransportCompactIconBtn(
     onClick: () -> Unit
 ) {
     val ext = LocalSonifyColors.current
+    val shape = RoundedCornerShape(14.dp)
     Box(
         modifier = Modifier
-            .size(42.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (active) accentColor.copy(alpha = 0.16f) else ext.subtleSurface)
-            .border(1.dp, if (active) accentColor else ext.border, RoundedCornerShape(7.dp))
-            .clickable(onClick = onClick)
+            .size(46.dp)
+            .clip(shape)
+            .background(if (active) accentColor.copy(alpha = 0.24f) else ext.subtleSurface.copy(alpha = 0.88f))
+            .border(1.dp, if (active) accentColor else ext.border.copy(alpha = 0.85f), shape)
+            .tactileClickable(onClick = onClick)
             .testTag(tag),
         contentAlignment = Alignment.Center
     ) {
@@ -282,7 +299,7 @@ private fun TransportCompactIconBtn(
             imageVector = icon,
             contentDescription = label,
             tint = if (active) accentColor else MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(18.dp)
         )
     }
 }

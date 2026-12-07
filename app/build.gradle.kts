@@ -1,11 +1,11 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import java.io.File
+import java.util.Base64
 
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
-  alias(libs.plugins.google.services)
 }
 
 android {
@@ -78,7 +78,48 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
+// Ensure debug.keystore exists in CI environments (e.g. GitHub Actions) where the gitignored
+// keystore is absent, without altering AI Studio's signingConfigs or buildTypes.
+val ensureDebugKeystore by tasks.registering {
+  val keystoreFile = rootProject.file("debug.keystore")
+  val base64File = rootProject.file("debug.keystore.base64")
+  doLast {
+    if (!keystoreFile.exists()) {
+      if (base64File.exists()) {
+        val decoded = Base64.getMimeDecoder().decode(base64File.readText())
+        keystoreFile.writeBytes(decoded)
+      } else {
+        val javaHome = System.getProperty("java.home")
+        val isWindows = System.getProperty("os.name").lowercase().contains("win")
+        val keytoolName = if (isWindows) "keytool.exe" else "keytool"
+        val keytoolCandidate = File(javaHome, "bin/$keytoolName")
+        val keytoolCmd = if (keytoolCandidate.exists()) keytoolCandidate.absolutePath else keytoolName
+        val process = ProcessBuilder(
+          keytoolCmd,
+          "-genkeypair",
+          "-keystore", keystoreFile.absolutePath,
+          "-storepass", "android",
+          "-alias", "androiddebugkey",
+          "-keypass", "android",
+          "-keyalg", "RSA",
+          "-keysize", "2048",
+          "-validity", "10000",
+          "-dname", "CN=Android Debug,O=Android,C=US"
+        ).redirectErrorStream(true).start()
+        val output = process.inputStream.bufferedReader().readText()
+        if (process.waitFor() != 0) {
+          error("Failed to generate debug.keystore for debug signing: $output")
+        }
+      }
+    }
+  }
+}
+
+tasks.configureEach {
+  if (name.startsWith("validateSigningDebug") || name == "packageDebug") {
+    dependsOn(ensureDebugKeystore)
+  }
+}
 
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
@@ -118,6 +159,8 @@ dependencies {
   // implementation(libs.firebase.appcheck.debug)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
+  implementation(libs.haze)
+  implementation(libs.haze.materials)
   // implementation(libs.logging.interceptor)
   // implementation(libs.moshi.kotlin)
   implementation(libs.okhttp)

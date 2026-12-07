@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.BrightnessAuto
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DarkMode
 import androidx.compose.material.icons.outlined.Download
@@ -52,6 +53,7 @@ import com.example.model.MusicalScale
 import com.example.model.SonifyPresets
 import com.example.model.SonifyProject
 import com.example.model.SpacePreset
+import com.example.model.ThemeMode
 import com.example.model.ToneStyle
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.LocalSonifyColors
@@ -65,14 +67,11 @@ fun PresetLibraryDialog(
 ) {
     val ext = LocalSonifyColors.current
     Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(12.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        LuminousCard(
+            accentColor = accentColor,
+            cornerRadius = 24.dp,
+            contentPadding = 16.dp,
+            verticalSpacing = 12.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -162,15 +161,12 @@ fun GlobalSettingsDialog(
 ) {
     val ext = LocalSonifyColors.current
     Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(12.dp))
-                .padding(14.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        LuminousCard(
+            accentColor = accentColor,
+            cornerRadius = 24.dp,
+            contentPadding = 16.dp,
+            verticalSpacing = 12.dp,
+            modifier = Modifier.verticalScroll(rememberScrollState())
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -302,14 +298,11 @@ fun ExportAudioDialog(
 ) {
     val ext = LocalSonifyColors.current
     Dialog(onDismissRequest = { if (!isExporting) onDismiss() }) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(12.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+        LuminousCard(
+            accentColor = accentColor,
+            cornerRadius = 24.dp,
+            contentPadding = 16.dp,
+            verticalSpacing = 12.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -450,23 +443,30 @@ private fun ExportOptionCard(
 
 @Composable
 fun MoreMenuDialog(
-    darkTheme: Boolean,
+    themeMode: ThemeMode,
     accentColor: Color,
-    onToggleTheme: () -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit,
     onOpenGlobalSettings: () -> Unit,
     onResetToDefaultPreset: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val ext = LocalSonifyColors.current
+    val themeStatusText = when (themeMode) {
+        ThemeMode.SYSTEM -> if (ext.isDark) "当前跟随系统 · 夜晚模式" else "当前跟随系统 · 白天模式"
+        ThemeMode.LIGHT -> "固定为流光白天模式"
+        ThemeMode.DARK -> "固定为深空夜晚模式"
+    }
+    val themeHeaderIcon = when (themeMode) {
+        ThemeMode.SYSTEM -> Icons.Outlined.BrightnessAuto
+        ThemeMode.LIGHT -> Icons.Outlined.LightMode
+        ThemeMode.DARK -> Icons.Outlined.DarkMode
+    }
     Dialog(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface)
-                .border(1.dp, ext.border, RoundedCornerShape(12.dp))
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        LuminousCard(
+            accentColor = accentColor,
+            cornerRadius = 24.dp,
+            contentPadding = 16.dp,
+            verticalSpacing = 10.dp
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -483,23 +483,57 @@ fun MoreMenuDialog(
                     contentDescription = "关闭",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
-                        .size(18.dp)
+                        .size(20.dp)
                         .clickable(onClick = onDismiss)
                 )
             }
             HorizontalDivider(color = ext.border, thickness = 1.dp)
 
-            MenuActionRow(
-                title = if (darkTheme) "切换为陶瓷白外观" else "切换为曜石黑外观",
-                subtitle = "高对比度工业仪器双色主题",
-                icon = if (darkTheme) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
-                accentColor = accentColor,
-                tag = "menu_toggle_theme",
-                onClick = {
-                    onToggleTheme()
-                    onDismiss()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.background.copy(alpha = 0.72f))
+                    .border(1.dp, ext.border, RoundedCornerShape(14.dp))
+                    .padding(11.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = themeHeaderIcon,
+                            contentDescription = stringResource(R.string.theme_mode_title),
+                            tint = accentColor,
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Text(
+                            text = stringResource(R.string.theme_mode_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = themeStatusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
-            )
+                ExpressiveSegmentedControl(
+                    items = ThemeMode.entries,
+                    selected = themeMode,
+                    labelOf = { it.label },
+                    onSelect = onSelectThemeMode,
+                    accentColor = accentColor,
+                    tagPrefix = "menu_theme_mode"
+                )
+            }
 
             MenuActionRow(
                 title = "全曲调性与声场设置",

@@ -11,6 +11,12 @@ enum class AppMode {
     PRO
 }
 
+enum class ThemeMode(val label: String) {
+    SYSTEM("自适应"),
+    LIGHT("白天"),
+    DARK("夜晚")
+}
+
 enum class BottomTab {
     FUNCTION_MAP,
     ENSEMBLE,
@@ -205,12 +211,28 @@ data class MasterBusConfig(
     val xyY: Float = 0.65f // 0=柔和 .. 1=明亮
 )
 
+const val MAX_TRACKS_PER_SECTION = 10
+const val MAX_CUSTOM_SECTIONS = 12
+
 data class TimelineSection(
     val id: String,
     val name: String,
     val startSec: Float,
-    val endSec: Float
-)
+    val endSec: Float,
+    val tracks: List<SonifyTrack> = emptyList()
+) {
+    fun clamped(maxDurationSec: Float): TimelineSection {
+        val safeMax = maxDurationSec.coerceIn(4f, 180f)
+        val safeStart = if (startSec.isFinite()) startSec.coerceIn(0f, (safeMax - 0.5f).coerceAtLeast(0f)) else 0f
+        val safeEnd = if (endSec.isFinite()) endSec.coerceIn((safeStart + 0.5f).coerceAtMost(safeMax), safeMax) else safeMax
+        return copy(
+            name = name.ifBlank { "时段" },
+            startSec = safeStart,
+            endSec = safeEnd,
+            tracks = tracks.take(MAX_TRACKS_PER_SECTION)
+        )
+    }
+}
 
 data class SonifyTrack(
     val id: String,
@@ -249,13 +271,89 @@ data class SonifyProject(
     val activeSectionIndex: Int = 0
 ) {
     val activeTrack: SonifyTrack
-        get() = tracks.getOrElse(activeTrackIndex.coerceIn(0, (tracks.size - 1).coerceAtLeast(0))) {
-            tracks.first()
+        get() {
+            val currentTracks = tracksForSection(activeSectionIndex)
+            return currentTracks.getOrElse(activeTrackIndex.coerceIn(0, (currentTracks.size - 1).coerceAtLeast(0))) {
+                currentTracks.first()
+            }
         }
+
+    val activeSection: TimelineSection
+        get() = sections.getOrElse(activeSectionIndex.coerceIn(0, (sections.size - 1).coerceAtLeast(0))) {
+            TimelineSection("sec_default", "时段 1", 0f, durationSec, tracks)
+        }
+
+    val hasPerSectionTracks: Boolean
+        get() = sections.any { it.tracks.isNotEmpty() }
+
+    fun tracksForSection(sectionIndex: Int): List<SonifyTrack> {
+        val sec = sections.getOrNull(sectionIndex)
+        return when {
+            sec != null && sec.tracks.isNotEmpty() -> sec.tracks
+            tracks.isNotEmpty() -> tracks
+            else -> listOf(
+                SonifyTrack(
+                    id = "track_fallback",
+                    name = "轨道 1",
+                    formula = "sin(2 * pi * x)",
+                    colorArgb = TrackPalette.colors[0]
+                )
+            )
+        }
+    }
+
+    /**
+     * Ensures every section owns an independent copy of its tracks so edits to one
+     * time segment never unintentionally overwrite another segment's functions.
+     */
+    fun withMaterializedSectionTracks(): SonifyProject {
+        val safeSections = sections.ifEmpty { defaultSections(durationSec) }
+        val baseTracks = tracks.ifEmpty {
+            listOf(
+                SonifyTrack(
+                    id = "track_1",
+                    name = "轨道 1",
+                    formula = "sin(2 * pi * x)",
+                    colorArgb = TrackPalette.colors[0]
+                )
+            )
+        }
+        val materialized = safeSections.mapIndexed { sIdx, sec ->
+            if (sec.tracks.isNotEmpty()) {
+                sec.copy(tracks = sec.tracks.take(MAX_TRACKS_PER_SECTION))
+            } else {
+                sec.copy(
+                    tracks = baseTracks.take(MAX_TRACKS_PER_SECTION).mapIndexed { tIdx, t ->
+                        t.copy(id = "${sec.id}_t${tIdx + 1}")
+                    }
+                )
+            }
+        }
+        val safeActiveSec = activeSectionIndex.coerceIn(0, materialized.lastIndex)
+        val activeSecTracks = materialized[safeActiveSec].tracks
+        return copy(
+            sections = materialized,
+            tracks = activeSecTracks,
+            activeSectionIndex = safeActiveSec,
+            activeTrackIndex = activeTrackIndex.coerceIn(0, (activeSecTracks.size - 1).coerceAtLeast(0))
+        )
+    }
+
+    /**
+     * Resolves which sections cover [timeSec] (inclusive of the final boundary).
+     */
+    fun sectionsCoveringTime(timeSec: Float): List<TimelineSection> {
+        if (sections.isEmpty()) return emptyList()
+        val matched = sections.filter { sec ->
+            val atEnd = sec.endSec >= durationSec - 0.02f && timeSec >= sec.startSec - 0.001f && timeSec <= sec.endSec + 0.02f
+            (timeSec >= sec.startSec - 0.001f && timeSec < sec.endSec) || atEnd
+        }
+        return matched
+    }
 
     companion object {
         fun defaultSections(totalSec: Float): List<TimelineSection> {
-            val clamped = totalSec.coerceIn(8f, 180f)
+            val clamped = totalSec.coerceIn(4f, 180f)
             val s1 = clamped * 0.25f
             val s2 = clamped * 0.50f
             val s3 = clamped * 0.75f
@@ -288,12 +386,16 @@ object FunctionBlocks {
 
 object TrackPalette {
     val colors: List<Long> = listOf(
-        0xFF00D4B4L, // Electric Teal
-        0xFFF5A623L, // Signal Amber
-        0xFF4D8BFFL, // Oscilloscope Cobalt
-        0xFFFF5C6CL, // Precision Coral
-        0xFFA78BFAL, // Harmonic Violet
-        0xFF34D399L  // Phosphor Mint
+        0xFF00D4B4L, // 1. Electric Teal
+        0xFFF5A623L, // 2. Signal Amber
+        0xFF4D8BFFL, // 3. Oscilloscope Cobalt
+        0xFFFF5C6CL, // 4. Precision Coral
+        0xFFA78BFAL, // 5. Harmonic Violet
+        0xFF34D399L, // 6. Phosphor Mint
+        0xFF38BDF8L, // 7. Luminous Sky
+        0xFFF472B6L, // 8. Neon Magenta
+        0xFFFACC15L, // 9. Solar Gold
+        0xFFFB923CL  // 10. Radiant Tangerine
     )
 
     fun colorForIndex(index: Int): Long = colors[index % colors.size]

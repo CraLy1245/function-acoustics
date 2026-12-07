@@ -43,4 +43,14 @@
     <string name="ai_config_missing_key">请先在上方填写 API Key 并选择模型</string>
     <string name="ai_fetch_models">拉取模型</string>
     <string name="ai_fetching_models">拉取中</string>
+    <string name="theme_mode_title">外观模式</string>
+    <string name="theme_mode_auto">自适应</string>
+    <string name="theme_mode_day">白天</string>
+    <string name="theme_mode_night">夜晚</string>
+    <string name="theme_switch_cd">切换外观模式</string>
+    <string name="custom_sections_title">自定义时间段</string>
+    <string name="custom_sections_button">自定义时段</string>
+    <string name="add_section_button">新增时段</string>
+    <string name="section_even_split">均分总时长</string>
+    <string name="section_snap_contiguous">首尾衔接</string>
 </resources>

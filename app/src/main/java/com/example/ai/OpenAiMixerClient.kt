@@ -4,6 +4,7 @@ import com.example.data.MiniJson
 import com.example.math.MathParser
 import com.example.model.DomainRangeWindow
 import com.example.model.DomainScanMode
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.MasterBusConfig
 import com.example.model.MathAnchorConfig
 import com.example.model.MusicalScale
@@ -222,7 +223,7 @@ class OpenAiMixerClient(
         }
         appendLine()
         appendLine("用户编曲指令：$instruction")
-        appendLine("请保留或适度优化原有轨道，根据指令修改或新增轨道（总轨道数 1~6），输出严格 JSON。")
+        appendLine("请保留或适度优化当前时段原有轨道，根据指令修改或新增轨道（当前时段总轨道数 1~$MAX_TRACKS_PER_SECTION），输出严格 JSON。")
     }
 
     private fun buildOpenAiChatPayload(modelId: String, systemPrompt: String, userPrompt: String): String {
@@ -405,7 +406,7 @@ class OpenAiMixerClient(
 
             val rawTracks = root["tracks"] as? List<Any?>
             val parsedTracks = if (!rawTracks.isNullOrEmpty()) {
-                rawTracks.take(6).mapIndexedNotNull { idx, item ->
+                rawTracks.take(MAX_TRACKS_PER_SECTION).mapIndexedNotNull { idx, item ->
                     val m = item as? Map<String, Any?> ?: return@mapIndexedNotNull null
                     val base = baseline.tracks.getOrNull(idx)
                     val drMap = m["domainRange"] as? Map<String, Any?>
@@ -461,10 +462,20 @@ class OpenAiMixerClient(
                 baseline.tracks.map { it.copy(scale = nextScale) }
             }
 
+            val updatedSections = if (baseline.hasPerSectionTracks && baseline.sections.isNotEmpty()) {
+                val secIdx = baseline.activeSectionIndex.coerceIn(0, baseline.sections.lastIndex)
+                baseline.sections.mapIndexed { sIdx, sec ->
+                    if (sIdx == secIdx) sec.copy(tracks = parsedTracks) else sec
+                }
+            } else {
+                baseline.sections
+            }
+
             val nextProject = baseline.copy(
                 bpm = nextBpm,
                 globalScale = nextScale,
                 tracks = parsedTracks,
+                sections = updatedSections,
                 masterBus = masterBus,
                 activeTrackIndex = baseline.activeTrackIndex.coerceIn(0, parsedTracks.lastIndex)
             )
@@ -524,10 +535,20 @@ class OpenAiMixerClient(
                 xyY = m.xyY.coerceIn(0f, 1f)
             )
 
+            val safeSections = if (proposal.proposedProject.hasPerSectionTracks && proposal.proposedProject.sections.isNotEmpty()) {
+                val secIdx = proposal.proposedProject.activeSectionIndex.coerceIn(0, proposal.proposedProject.sections.lastIndex)
+                proposal.proposedProject.sections.mapIndexed { sIdx, sec ->
+                    if (sIdx == secIdx) sec.copy(tracks = safeTracks) else sec
+                }
+            } else {
+                proposal.proposedProject.sections
+            }
+
             val safeProject = proposal.proposedProject.copy(
                 bpm = proposal.proposedProject.bpm.coerceIn(50, 200),
                 durationSec = proposal.proposedProject.durationSec.coerceIn(4f, 180f),
                 tracks = safeTracks,
+                sections = safeSections,
                 masterBus = safeMaster,
                 activeTrackIndex = proposal.proposedProject.activeTrackIndex.coerceIn(0, safeTracks.lastIndex)
             )

@@ -23,6 +23,8 @@ import com.example.model.DomainRangeWindow
 import com.example.model.DomainScanMode
 import com.example.model.ExportFormat
 import com.example.model.FunctionBlocks
+import com.example.model.MAX_CUSTOM_SECTIONS
+import com.example.model.MAX_TRACKS_PER_SECTION
 import com.example.model.MasterBusConfig
 import com.example.model.MathAnchorConfig
 import com.example.model.MusicalScale
@@ -31,9 +33,14 @@ import com.example.model.SonifyPresets
 import com.example.model.SonifyProject
 import com.example.model.SonifyTrack
 import com.example.model.SpacePreset
+import com.example.model.ThemeMode
 import com.example.model.TimbreType
+import com.example.model.TimelineSection
 import com.example.model.ToneStyle
 import com.example.model.TrackPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,11 +54,12 @@ data class SonifyUiState(
     val selectedTab: BottomTab = BottomTab.FUNCTION_MAP,
     val interactionMode: CanvasInteractionMode = CanvasInteractionMode.CROP,
     val scopeViewMode: ScopeViewMode = ScopeViewMode.WAVEFORM,
-    val darkTheme: Boolean = false,
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val showPresetsDialog: Boolean = false,
     val showGlobalSettingsDialog: Boolean = false,
     val showExportDialog: Boolean = false,
     val showMoreMenuDialog: Boolean = false,
+    val showSectionEditorDialog: Boolean = false,
     val isExporting: Boolean = false,
     val exportProgress: Float = 0f,
     val lastExportResult: ExportResult? = null,
@@ -72,6 +80,7 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
     private val aiRepository: AiMixerRepository = OpenAiMixerClient()
 
     private val variationUndoStack = ArrayDeque<SonifyProject>()
+    private var persistProjectJob: Job? = null
 
     private val _uiState = MutableStateFlow(loadInitialState())
     val uiState: StateFlow<SonifyUiState> = _uiState.asStateFlow()
@@ -86,7 +95,9 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
         val savedJson = prefs.getString("last_project_json", null)
         val restored = savedJson?.let { ProjectSerialization.fromJson(it).getOrNull() }
             ?: SonifyPresets.all.first()
-        val dark = prefs.getBoolean("dark_theme", false)
+        val savedThemeName = prefs.getString("theme_mode", null)
+        val themeMode = ThemeMode.entries.firstOrNull { it.name == savedThemeName }
+            ?: ThemeMode.SYSTEM
         val savedPresetId = prefs.getString("ai_preset_id", null) ?: AiProviderPresets.all.first().id
         val preset = AiProviderPresets.findById(savedPresetId)
         val savedProtoName = prefs.getString("ai_protocol", null)
@@ -106,7 +117,7 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
         )
         return SonifyUiState(
             project = restored,
-            darkTheme = dark,
+            themeMode = themeMode,
             aiConfig = aiConfig
         )
     }
@@ -129,7 +140,13 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(project = newProject) }
         syncAudioProject()
         if (persist) {
-            prefs.edit().putString("last_project_json", ProjectSerialization.toJson(newProject)).apply()
+            persistProjectJob?.cancel()
+            persistProjectJob = viewModelScope.launch(Dispatchers.IO) {
+                delay(320L)
+                prefs.edit()
+                    .putString("last_project_json", ProjectSerialization.toJson(newProject))
+                    .apply()
+            }
         }
     }
 
@@ -161,10 +178,18 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(scopeViewMode = mode) }
     }
 
-    fun toggleDarkTheme() {
-        val next = !_uiState.value.darkTheme
-        prefs.edit().putBoolean("dark_theme", next).apply()
-        _uiState.update { it.copy(darkTheme = next) }
+    fun setThemeMode(mode: ThemeMode) {
+        prefs.edit().putString("theme_mode", mode.name).apply()
+        _uiState.update { it.copy(themeMode = mode) }
+    }
+
+    fun cycleThemeMode() {
+        val next = when (_uiState.value.themeMode) {
+            ThemeMode.SYSTEM -> ThemeMode.LIGHT
+            ThemeMode.LIGHT -> ThemeMode.DARK
+            ThemeMode.DARK -> ThemeMode.SYSTEM
+        }
+        setThemeMode(next)
     }
 
     fun setShowPresetsDialog(show: Boolean) {
@@ -181,6 +206,10 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setShowMoreMenuDialog(show: Boolean) {
         _uiState.update { it.copy(showMoreMenuDialog = show) }
+    }
+
+    fun setShowSectionEditorDialog(show: Boolean) {
+        _uiState.update { it.copy(showSectionEditorDialog = show) }
     }
 
     // --- Transport & Timeline ---
@@ -213,20 +242,187 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectSection(index: Int) {
         val p = _uiState.value.project
+        if (p.sections.isEmpty()) return
         val safeIdx = index.coerceIn(0, p.sections.lastIndex)
-        commitProject(p.copy(activeSectionIndex = safeIdx))
+        val sectionTracks = p.tracksForSection(safeIdx)
+        val nextTrackIdx = p.activeTrackIndex.coerceIn(0, (sectionTracks.size - 1).coerceAtLeast(0))
+        commitProject(
+            p.copy(
+                activeSectionIndex = safeIdx,
+                tracks = sectionTracks,
+                activeTrackIndex = nextTrackIdx
+            )
+        )
     }
 
     fun setDurationSec(sec: Float) {
-        val clamped = sec.coerceIn(8f, 180f)
+        val clamped = sec.coerceIn(4f, 180f)
         val p = _uiState.value.project
+        val oldDur = p.durationSec.coerceAtLeast(1f)
+        val scaledSections = if (p.sections.isNotEmpty()) {
+            val scale = clamped / oldDur
+            p.sections.map { s ->
+                s.copy(
+                    startSec = (s.startSec * scale).coerceIn(0f, clamped - 0.5f),
+                    endSec = (s.endSec * scale).coerceIn(0.5f, clamped)
+                ).clamped(clamped)
+            }
+        } else {
+            SonifyProject.defaultSections(clamped)
+        }
+        val safeSecIdx = p.activeSectionIndex.coerceIn(0, scaledSections.lastIndex)
         commitProject(
             p.copy(
                 durationSec = clamped,
-                sections = SonifyProject.defaultSections(clamped),
-                activeSectionIndex = 0
+                sections = scaledSections,
+                activeSectionIndex = safeSecIdx
             )
         )
+    }
+
+    fun addCustomSection() {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        if (mat.sections.size >= MAX_CUSTOM_SECTIONS) return
+        val maxEnd = mat.sections.maxOfOrNull { it.endSec } ?: 0f
+        var newDuration = mat.durationSec
+        val startSec: Float
+        val endSec: Float
+        if (maxEnd <= mat.durationSec - 1.0f) {
+            startSec = maxEnd
+            endSec = mat.durationSec
+        } else if (mat.durationSec + 4f <= 180f) {
+            startSec = mat.durationSec
+            endSec = (mat.durationSec + 4f).coerceAtMost(180f)
+            newDuration = endSec
+        } else {
+            val last = mat.sections.last()
+            val mid = (last.startSec + last.endSec) * 0.5f
+            startSec = mid
+            endSec = last.endSec
+        }
+        val newId = "sec_${System.currentTimeMillis() % 100000}"
+        val seedTrack = mat.activeTrack.copy(
+            id = "${newId}_t1",
+            name = "函数 1",
+            colorArgb = TrackPalette.colorForIndex(0)
+        )
+        val newSection = TimelineSection(
+            id = newId,
+            name = "时段 ${mat.sections.size + 1}",
+            startSec = startSec,
+            endSec = endSec,
+            tracks = listOf(seedTrack)
+        ).clamped(newDuration)
+        val nextSections = mat.sections + newSection
+        val nextActiveSec = nextSections.lastIndex
+        commitProject(
+            mat.copy(
+                durationSec = newDuration,
+                sections = nextSections,
+                tracks = newSection.tracks,
+                activeSectionIndex = nextActiveSec,
+                activeTrackIndex = 0
+            )
+        )
+    }
+
+    fun duplicateSection(index: Int) {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        if (mat.sections.size >= MAX_CUSTOM_SECTIONS || index !in mat.sections.indices) return
+        val src = mat.sections[index]
+        val span = (src.endSec - src.startSec).coerceAtLeast(1f)
+        val maxEnd = mat.sections.maxOfOrNull { it.endSec } ?: 0f
+        var newDuration = mat.durationSec
+        val startSec = if (maxEnd + 0.5f <= 180f) maxEnd else (mat.durationSec - span).coerceAtLeast(0f)
+        val endSec = (startSec + span).coerceAtMost(180f)
+        if (endSec > newDuration) newDuration = endSec
+        val newId = "sec_${System.currentTimeMillis() % 100000}"
+        val clonedTracks = src.tracks.take(MAX_TRACKS_PER_SECTION).mapIndexed { tIdx, t ->
+            t.copy(id = "${newId}_t${tIdx + 1}")
+        }
+        val dup = TimelineSection(
+            id = newId,
+            name = "${src.name} 副本",
+            startSec = startSec,
+            endSec = endSec,
+            tracks = clonedTracks
+        ).clamped(newDuration)
+        val nextSections = mat.sections + dup
+        commitProject(
+            mat.copy(
+                durationSec = newDuration,
+                sections = nextSections,
+                tracks = dup.tracks,
+                activeSectionIndex = nextSections.lastIndex,
+                activeTrackIndex = 0
+            )
+        )
+    }
+
+    fun updateCustomSection(index: Int, name: String, startSec: Float, endSec: Float) {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        if (index !in mat.sections.indices) return
+        val safeEndCandidate = if (endSec.isFinite()) endSec.coerceIn(0.5f, 180f) else mat.durationSec
+        val nextDuration = maxOf(mat.durationSec, safeEndCandidate).coerceIn(4f, 180f)
+        val updatedSec = mat.sections[index].copy(
+            name = name.trim().ifBlank { "时段 ${index + 1}" },
+            startSec = startSec,
+            endSec = endSec
+        ).clamped(nextDuration)
+        val nextSections = mat.sections.toMutableList().apply { set(index, updatedSec) }
+        commitProject(
+            mat.copy(
+                durationSec = nextDuration,
+                sections = nextSections
+            )
+        )
+    }
+
+    fun deleteCustomSection(index: Int) {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        if (mat.sections.size <= 1 || index !in mat.sections.indices) return
+        val nextSections = mat.sections.toMutableList().apply { removeAt(index) }
+        val nextActiveSec = mat.activeSectionIndex.coerceIn(0, nextSections.lastIndex)
+        val activeTracks = nextSections[nextActiveSec].tracks
+        commitProject(
+            mat.copy(
+                sections = nextSections,
+                activeSectionIndex = nextActiveSec,
+                tracks = activeTracks,
+                activeTrackIndex = mat.activeTrackIndex.coerceIn(0, (activeTracks.size - 1).coerceAtLeast(0))
+            )
+        )
+    }
+
+    fun distributeSectionsEvenly() {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        val count = mat.sections.size.coerceAtLeast(1)
+        val step = mat.durationSec / count
+        val nextSections = mat.sections.mapIndexed { idx, sec ->
+            sec.copy(
+                startSec = idx * step,
+                endSec = if (idx == count - 1) mat.durationSec else (idx + 1) * step
+            ).clamped(mat.durationSec)
+        }
+        commitProject(mat.copy(sections = nextSections))
+    }
+
+    fun snapSectionsContiguous() {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        val spans = mat.sections.map { (it.endSec - it.startSec).coerceAtLeast(0.5f) }
+        val totalSpan = spans.sum().coerceAtLeast(0.5f)
+        var cursor = 0f
+        val nextSections = mat.sections.mapIndexed { idx, sec ->
+            val start = cursor
+            val end = if (idx == mat.sections.lastIndex) {
+                mat.durationSec
+            } else {
+                (cursor + (spans[idx] / totalSpan) * mat.durationSec).coerceAtMost(mat.durationSec)
+            }
+            cursor = end
+            sec.copy(startSec = start, endSec = end).clamped(mat.durationSec)
+        }
+        commitProject(mat.copy(sections = nextSections))
     }
 
     // --- Preset & Track Editing ---
@@ -254,15 +450,41 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
         commitProject(p.copy(activeTrackIndex = safe))
     }
 
-    fun updateActiveTrack(updated: SonifyTrack) {
-        val p = _uiState.value.project
-        val idx = p.activeTrackIndex.coerceIn(0, p.tracks.lastIndex)
-        val nextTracks = p.tracks.toMutableList()
-        nextTracks[idx] = updated.copy(
-            domainRange = updated.domainRange.clamped(),
-            mathAnchor = updated.mathAnchor.clamped()
+    private fun commitActiveSectionTracks(
+        transform: (List<SonifyTrack>) -> List<SonifyTrack>,
+        nextActiveTrackIndex: ((currentIdx: Int, newSize: Int) -> Int)? = null
+    ) {
+        val mat = _uiState.value.project.withMaterializedSectionTracks()
+        val secIdx = mat.activeSectionIndex.coerceIn(0, mat.sections.lastIndex)
+        val curTracks = mat.sections[secIdx].tracks
+        val nextTracks = transform(curTracks).take(MAX_TRACKS_PER_SECTION)
+        if (nextTracks.isEmpty()) return
+        val nextSections = mat.sections.toMutableList()
+        nextSections[secIdx] = nextSections[secIdx].copy(tracks = nextTracks)
+        val resolvedTrackIdx = nextActiveTrackIndex?.invoke(mat.activeTrackIndex, nextTracks.size)
+            ?: mat.activeTrackIndex.coerceIn(0, nextTracks.lastIndex)
+        commitProject(
+            mat.copy(
+                sections = nextSections,
+                tracks = nextTracks,
+                activeTrackIndex = resolvedTrackIdx.coerceIn(0, nextTracks.lastIndex)
+            )
         )
-        commitProject(p.copy(tracks = nextTracks))
+    }
+
+    fun updateActiveTrack(updated: SonifyTrack) {
+        val idx = _uiState.value.project.activeTrackIndex
+        commitActiveSectionTracks(
+            transform = { list ->
+                val safe = idx.coerceIn(0, list.lastIndex)
+                list.toMutableList().apply {
+                    this[safe] = updated.copy(
+                        domainRange = updated.domainRange.clamped(),
+                        mathAnchor = updated.mathAnchor.clamped()
+                    )
+                }
+            }
+        )
     }
 
     fun updateActiveFormula(formula: String) {
@@ -306,54 +528,72 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun toggleTrackMute(index: Int) {
-        val p = _uiState.value.project
-        if (index !in p.tracks.indices) return
-        val next = p.tracks.toMutableList()
-        next[index] = next[index].copy(muted = !next[index].muted)
-        commitProject(p.copy(tracks = next))
+        commitActiveSectionTracks(
+            transform = { list ->
+                if (index !in list.indices) list
+                else list.toMutableList().apply { this[index] = this[index].copy(muted = !this[index].muted) }
+            }
+        )
     }
 
     fun toggleTrackSolo(index: Int) {
-        val p = _uiState.value.project
-        if (index !in p.tracks.indices) return
-        val next = p.tracks.toMutableList()
-        next[index] = next[index].copy(solo = !next[index].solo)
-        commitProject(p.copy(tracks = next))
+        commitActiveSectionTracks(
+            transform = { list ->
+                if (index !in list.indices) list
+                else list.toMutableList().apply { this[index] = this[index].copy(solo = !this[index].solo) }
+            }
+        )
     }
 
     fun addTrack() {
         val p = _uiState.value.project
-        if (p.tracks.size >= 6) return
-        val idx = p.tracks.size
-        val templateBlock = FunctionBlocks.basicBlocks[idx % FunctionBlocks.basicBlocks.size]
-        val newTrack = SonifyTrack(
-            id = "track_${System.currentTimeMillis() % 100000}",
-            name = "轨道 ${idx + 1}",
-            formula = templateBlock.formula,
-            colorArgb = TrackPalette.colorForIndex(idx),
-            timbre = TimbreType.entries[(idx * 2) % TimbreType.entries.size],
-            scale = p.globalScale,
-            octaveShift = if (idx % 2 == 1) -1 else 0
+        val currentCount = p.tracksForSection(p.activeSectionIndex).size
+        if (currentCount >= MAX_TRACKS_PER_SECTION) return
+        val secId = p.activeSection.id
+        commitActiveSectionTracks(
+            transform = { list ->
+                if (list.size >= MAX_TRACKS_PER_SECTION) list
+                else {
+                    val idx = list.size
+                    val templateBlock = FunctionBlocks.basicBlocks[idx % FunctionBlocks.basicBlocks.size]
+                    val newTrack = SonifyTrack(
+                        id = "${secId}_t_${System.currentTimeMillis() % 100000}_$idx",
+                        name = "函数 ${idx + 1}",
+                        formula = templateBlock.formula,
+                        colorArgb = TrackPalette.colorForIndex(idx),
+                        timbre = TimbreType.entries[idx % TimbreType.entries.size],
+                        scale = p.globalScale,
+                        octaveShift = when (idx % 3) {
+                            1 -> -1
+                            2 -> 1
+                            else -> 0
+                        }
+                    )
+                    list + newTrack
+                }
+            },
+            nextActiveTrackIndex = { _, newSize -> newSize - 1 }
         )
-        val nextTracks = p.tracks + newTrack
-        commitProject(p.copy(tracks = nextTracks, activeTrackIndex = nextTracks.lastIndex))
     }
 
     fun deleteTrack(index: Int) {
-        val p = _uiState.value.project
-        if (p.tracks.size <= 1 || index !in p.tracks.indices) return
-        val nextTracks = p.tracks.toMutableList().apply { removeAt(index) }
-        val nextActive = p.activeTrackIndex.coerceIn(0, nextTracks.lastIndex)
-        commitProject(p.copy(tracks = nextTracks, activeTrackIndex = nextActive))
+        commitActiveSectionTracks(
+            transform = { list ->
+                if (list.size <= 1 || index !in list.indices) list
+                else list.toMutableList().apply { removeAt(index) }
+            }
+        )
     }
 
     // --- Global Settings & Performance Deck ---
 
     fun setGlobalScale(scale: MusicalScale) {
         val p = _uiState.value.project
-        // Sync all melodic/ensemble tracks to prevent dissonance
         val syncedTracks = p.tracks.map { it.copy(scale = scale) }
-        commitProject(p.copy(globalScale = scale, tracks = syncedTracks))
+        val syncedSections = p.sections.map { sec ->
+            if (sec.tracks.isEmpty()) sec else sec.copy(tracks = sec.tracks.map { it.copy(scale = scale) })
+        }
+        commitProject(p.copy(globalScale = scale, tracks = syncedTracks, sections = syncedSections))
     }
 
     fun setSpacePreset(preset: SpacePreset) {
@@ -404,28 +644,31 @@ class SonifyViewModel(application: Application) : AndroidViewModel(application) 
             "1 - 2 * (2 * x - 1)^2 + 0.2 * sin(${rng.nextInt(4, 8)} * pi * x)",
             "0.6 * tri(${rng.nextInt(2, 5)} * x) + 0.3 * sin(${rng.nextInt(2, 6)} * pi * x)"
         )
-        val mutatedTracks = p.tracks.mapIndexed { idx, track ->
-            if (idx == p.activeTrackIndex) {
-                track.copy(
-                    formula = formulas[rng.nextInt(formulas.size)],
-                    domainRange = track.domainRange.copy(
-                        scanMode = DomainScanMode.entries[rng.nextInt(DomainScanMode.entries.size)]
-                    ),
-                    mathAnchor = MathAnchorConfig(
-                        yToPitch = 1.0f,
-                        yToVolume = if (rng.nextBoolean()) 0.45f else 0f,
-                        yToBrightness = if (rng.nextBoolean()) 0.55f else 0f,
-                        yToReverb = if (rng.nextBoolean()) 0.4f else 0f,
-                        slopeToBrightness = if (rng.nextBoolean()) 0.5f else 0f,
-                        xToPan = if (rng.nextBoolean()) 0.55f else 0f
-                    )
-                )
-            } else {
-                track
-            }
-        }
         _uiState.update { it.copy(canUndoVariation = variationUndoStack.isNotEmpty()) }
-        commitProject(p.copy(tracks = mutatedTracks))
+        commitActiveSectionTracks(
+            transform = { list ->
+                list.mapIndexed { idx, track ->
+                    if (idx == p.activeTrackIndex) {
+                        track.copy(
+                            formula = formulas[rng.nextInt(formulas.size)],
+                            domainRange = track.domainRange.copy(
+                                scanMode = DomainScanMode.entries[rng.nextInt(DomainScanMode.entries.size)]
+                            ),
+                            mathAnchor = MathAnchorConfig(
+                                yToPitch = 1.0f,
+                                yToVolume = if (rng.nextBoolean()) 0.45f else 0f,
+                                yToBrightness = if (rng.nextBoolean()) 0.55f else 0f,
+                                yToReverb = if (rng.nextBoolean()) 0.4f else 0f,
+                                slopeToBrightness = if (rng.nextBoolean()) 0.5f else 0f,
+                                xToPan = if (rng.nextBoolean()) 0.55f else 0f
+                            )
+                        )
+                    } else {
+                        track
+                    }
+                }
+            }
+        )
     }
 
     fun undoRandomVariation() {
